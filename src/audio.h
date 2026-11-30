@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { DR_SOUND_COUNT = 21, DR_AUDIO_RATE = 22050 };
+enum { DR_SOUND_COUNT = 21, DR_AUDIO_RATE = 44100 };
 
 struct dr_midi_event {
     uint32_t tick;
@@ -48,6 +48,11 @@ struct dr_audio {
     uint8_t ch_prog[16];
     uint8_t ch_vol[16];
     struct dr_voice voices[16];
+
+    /* Optional FluidSynth backend (opaque pointers, NULL if using fallback) */
+    void *fs_settings;
+    void *fs_synth;
+    int fs_sfont_id;
 };
 
 int dr_audio_priority(int id);

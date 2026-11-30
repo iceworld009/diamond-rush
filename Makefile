@@ -3,18 +3,19 @@ CFLAGS ?= -O2
 WARN = -std=c99 -pedantic -Wall -Wextra -Werror
 REFERENCE_JAR ?= reference/DiamondRush_s40v3a-N6280.jar
 
-.PHONY: test test-reference viewer play angkor-atlas menu-atlas test-menu test-angkor
-test: build/test-pack build/test-world build/test-checkpoint build/test-demo build/test-sprite build/test-audio
+.PHONY: test test-reference viewer play native angkor-atlas menu-atlas test-menu test-angkor
+test: build/test-pack build/test-world build/test-checkpoint build/test-demo build/test-sprite build/test-audio build/test-game
 	./build/test-pack
 	./build/test-world
 	./build/test-checkpoint
 	./build/test-demo
 	./build/test-sprite
 	./build/test-audio
+	./build/test-game
 
-test-reference: build/test-pack build/test-world build/test-sprite build/test-audio
+test-reference: build/test-pack build/test-world build/test-sprite build/test-audio build/test-game
 	mkdir -p build/packs
-	unzip -oq "$(REFERENCE_JAR)" '*.f' 'w[012].bin' 'map_*.out' 'mc' -d build/packs
+	unzip -oq "$(REFERENCE_JAR)" '*.f' 'w[012].bin' 'map_*.out' 'mc' 'demoSpr.bin' -d build/packs
 	./build/test-pack build/packs/*.f
 	./build/test-world build/packs/w0.bin build/packs/w1.bin build/packs/w2.bin
 	./build/test-sprite build/packs/0.f build/packs/1.f build/packs/2.f \
@@ -24,6 +25,7 @@ test-reference: build/test-pack build/test-world build/test-sprite build/test-au
 		build/packs/mmv.f build/packs/ms.f build/packs/o.f build/packs/tips.f \
 		build/packs/ui.f
 	./build/test-audio build/packs/snd.f
+	./build/test-game build/packs
 
 build/test-pack: src/pack.c src/pack.h tests/pack.c
 	mkdir -p build
@@ -37,6 +39,8 @@ build/test-world: src/world.c src/world.h src/checkpoint.c src/checkpoint.h src/
 viewer: build/room-viewer
 
 play: build/diamond-rush
+
+native: build/diamond-rush-native
 
 angkor-atlas: test-reference
 	python3 tools/angkor_atlas.py build/packs/w0.bin reference/room/10.ppm build/angkor.bmp \
@@ -80,13 +84,32 @@ build/test-checkpoint: src/checkpoint.c src/checkpoint.h tests/checkpoint.c
 
 build/test-sprite: src/pack.c src/pack.h src/sprite.c src/sprite.h tests/sprite.c
 	mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Isrc src/pack.c src/sprite.c tests/sprite.c $(LDFLAGS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Isrc src/pack.c src/sprite.c tests/sprite.c $(LDFLAGS) -lz -o $@
 
 build/test-audio: src/pack.c src/pack.h src/audio.c src/audio.h tests/audio.c
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Isrc src/pack.c src/audio.c tests/audio.c $(LDFLAGS) -lm -o $@
 
+build/test-game: src/pack.c src/pack.h src/world.c src/world.h src/checkpoint.c src/checkpoint.h src/sprite.c src/sprite.h src/audio.c src/audio.h src/game.c src/game.h tests/game.c
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Isrc src/pack.c src/world.c src/checkpoint.c src/sprite.c src/audio.c src/game.c tests/game.c $(LDFLAGS) -lm -lz -o $@
+
+build/diamond-rush-native: src/pack.c src/pack.h src/world.c src/world.h src/checkpoint.c src/checkpoint.h src/sprite.c src/sprite.h src/audio.c src/audio.h src/game.c src/game.h src/main.c
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -DDR_USE_FLUIDSYNTH -Isrc $$(pkg-config --cflags sdl3 fluidsynth) \
+		src/pack.c src/world.c src/checkpoint.c src/sprite.c src/audio.c src/game.c src/main.c \
+		$(LDFLAGS) $$(pkg-config --libs sdl3 fluidsynth) -lm -lz -o $@
+
 build/room-viewer: src/world.c src/world.h src/view.c
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $$(pkg-config --cflags sdl3) \
 		src/world.c src/view.c $(LDFLAGS) $$(pkg-config --libs sdl3) -o $@
+
+.PHONY: sound-check
+sound-check: build/sound-check
+
+build/sound-check: src/pack.c src/pack.h src/audio.c src/audio.h tools/sound_check.c
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -DDR_USE_FLUIDSYNTH -Isrc $$(pkg-config --cflags sdl3 fluidsynth) \
+		src/pack.c src/audio.c tools/sound_check.c \
+		$(LDFLAGS) $$(pkg-config --libs sdl3 fluidsynth) -lm -o $@

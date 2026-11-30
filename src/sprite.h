@@ -91,6 +91,19 @@ void dr_sprite_draw_str(struct dr_sprite *sp, struct dr_fb *fb,
 void dr_sprite_draw_multiline(struct dr_sprite *sp, struct dr_fb *fb,
                               const char *s, int x, int y, int anchor);
 
+/* Decoded ARGB8888 PNG image (used for spl.f title/menu artwork). */
+struct dr_img {
+    int width, height;
+    uint32_t *pixels;
+};
+
+int dr_img_load_png(struct dr_img *img, const uint8_t *data, size_t size);
+int dr_img_load_pack(struct dr_img *img, const uint8_t *pack, size_t pack_size,
+                     size_t entry_index);
+void dr_img_free(struct dr_img *img);
+void dr_img_draw(const struct dr_img *img, struct dr_fb *fb,
+                 int x, int y, int anchor);
+
 /* ASpriteInstance (g.class) helpers. */
 void dr_anim_init(struct dr_anim *an, struct dr_sprite *sp, int x, int y,
                   struct dr_anim *parent);

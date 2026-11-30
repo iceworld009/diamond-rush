@@ -2,6 +2,7 @@
 #include "pack.h"
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 
 static uint8_t g_charmap[256];
 static uint32_t g_decode_buf[256 * 256];
@@ -666,5 +667,198 @@ void dr_anim_update(struct dr_anim *an)
         an->frame = 0;
         an->dx = 0;
         an->dy = 0;
+    }
+}
+
+static uint32_t rd32_be(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
+}
+
+static uint8_t paeth(uint8_t a, uint8_t b, uint8_t c)
+{
+    int p = (int)a + (int)b - (int)c;
+    int pa = p > (int)a ? p - (int)a : (int)a - p;
+    int pb = p > (int)b ? p - (int)b : (int)b - p;
+    int pc = p > (int)c ? p - (int)c : (int)c - p;
+    if (pa <= pb && pa <= pc) return a;
+    return pb <= pc ? b : c;
+}
+
+void dr_img_free(struct dr_img *img)
+{
+    if (!img) return;
+    free(img->pixels);
+    img->pixels = NULL;
+    img->width = img->height = 0;
+}
+
+int dr_img_load_png(struct dr_img *img, const uint8_t *data, size_t size)
+{
+    static const uint8_t sig[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+    uint32_t pal[256];
+    uint8_t *idat = NULL, *raw = NULL;
+    size_t idat_len = 0, idat_cap = 0, pos = 8;
+    int w = 0, h = 0, ct = -1, bpp = 1, y, x;
+    uLongf raw_len;
+
+    memset(img, 0, sizeof *img);
+    if (!data || size < 33 || memcmp(data, sig, 8) != 0)
+        return 0;
+    for (x = 0; x < 256; ++x)
+        pal[x] = 0xFF000000u;
+
+    while (pos + 12 <= size) {
+        uint32_t len = rd32_be(data + pos);
+        const uint8_t *type = data + pos + 4;
+        const uint8_t *body = data + pos + 8;
+        if (pos + 12 + len > size) goto fail;
+
+        if (memcmp(type, "IHDR", 4) == 0 && len >= 13) {
+            w = (int)rd32_be(body);
+            h = (int)rd32_be(body + 4);
+            ct = body[9];
+            if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || body[8] != 8 || body[12] != 0)
+                goto fail;
+            if (ct == 3) bpp = 1;
+            else if (ct == 2) bpp = 3;
+            else if (ct == 6) bpp = 4;
+            else goto fail;
+        } else if (memcmp(type, "PLTE", 4) == 0) {
+            int n = (int)(len / 3);
+            if (n > 256) n = 256;
+            for (x = 0; x < n; ++x)
+                pal[x] = (pal[x] & 0xFF000000u) |
+                         ((uint32_t)body[x * 3] << 16) |
+                         ((uint32_t)body[x * 3 + 1] << 8) |
+                          (uint32_t)body[x * 3 + 2];
+        } else if (memcmp(type, "tRNS", 4) == 0 && ct == 3) {
+            int n = (int)len > 256 ? 256 : (int)len;
+            for (x = 0; x < n; ++x)
+                pal[x] = (pal[x] & 0x00FFFFFFu) | ((uint32_t)body[x] << 24);
+        } else if (memcmp(type, "IDAT", 4) == 0) {
+            if (idat_len + len > idat_cap) {
+                size_t nc = idat_cap ? idat_cap * 2 : 8192;
+                uint8_t *nb;
+                while (nc < idat_len + len) nc *= 2;
+                nb = realloc(idat, nc);
+                if (!nb) goto fail;
+                idat = nb;
+                idat_cap = nc;
+            }
+            memcpy(idat + idat_len, body, len);
+            idat_len += len;
+        } else if (memcmp(type, "IEND", 4) == 0) {
+            break;
+        }
+        pos += 12 + len;
+    }
+
+    if (w <= 0 || h <= 0 || !idat) goto fail;
+    raw_len = (uLongf)((size_t)h * (1 + (size_t)w * (size_t)bpp));
+    raw = malloc(raw_len);
+    if (!raw || uncompress(raw, &raw_len, idat, (uLong)idat_len) != Z_OK)
+        goto fail;
+
+    img->pixels = malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    if (!img->pixels) goto fail;
+    img->width = w;
+    img->height = h;
+
+    {
+        size_t stride = (size_t)w * (size_t)bpp;
+        uint8_t *prev = calloc(stride, 1);
+        uint8_t *cur = malloc(stride);
+        if (!prev || !cur) { free(prev); free(cur); goto fail; }
+        for (y = 0; y < h; ++y) {
+            const uint8_t *src = raw + (size_t)y * (stride + 1);
+            uint8_t flt = src[0];
+            size_t i;
+            for (i = 0; i < stride; ++i) {
+                uint8_t a = i >= (size_t)bpp ? cur[i - (size_t)bpp] : 0;
+                uint8_t b = prev[i];
+                uint8_t c = i >= (size_t)bpp ? prev[i - (size_t)bpp] : 0;
+                uint8_t v = src[i + 1];
+                if (flt == 1) v = (uint8_t)(v + a);
+                else if (flt == 2) v = (uint8_t)(v + b);
+                else if (flt == 3) v = (uint8_t)(v + (((int)a + (int)b) >> 1));
+                else if (flt == 4) v = (uint8_t)(v + paeth(a, b, c));
+                cur[i] = v;
+            }
+            for (x = 0; x < w; ++x) {
+                uint32_t col;
+                if (ct == 3) {
+                    col = pal[cur[x]];
+                } else if (ct == 2) {
+                    col = 0xFF000000u | ((uint32_t)cur[x * 3] << 16) |
+                          ((uint32_t)cur[x * 3 + 1] << 8) | (uint32_t)cur[x * 3 + 2];
+                } else {
+                    col = ((uint32_t)cur[x * 4 + 3] << 24) |
+                          ((uint32_t)cur[x * 4] << 16) |
+                          ((uint32_t)cur[x * 4 + 1] << 8) | (uint32_t)cur[x * 4 + 2];
+                }
+                img->pixels[(size_t)y * (size_t)w + (size_t)x] = col;
+            }
+            memcpy(prev, cur, stride);
+        }
+        free(prev);
+        free(cur);
+    }
+
+    free(raw);
+    free(idat);
+    return 1;
+
+fail:
+    free(raw);
+    free(idat);
+    dr_img_free(img);
+    return 0;
+}
+
+int dr_img_load_pack(struct dr_img *img, const uint8_t *pack, size_t pack_size,
+                     size_t entry_index)
+{
+    struct dr_pack pk;
+    const uint8_t *entry = NULL;
+    size_t entry_size = 0;
+    if (!dr_pack_open(&pk, pack, pack_size) ||
+        !dr_pack_entry(&pk, entry_index, &entry, &entry_size))
+        return 0;
+    return dr_img_load_png(img, entry, entry_size);
+}
+
+void dr_img_draw(const struct dr_img *img, struct dr_fb *fb,
+                 int x, int y, int anchor)
+{
+    int r, c;
+    if (!img || !img->pixels) return;
+    if (anchor & 8) x -= img->width;
+    else if (anchor & 1) x -= img->width >> 1;
+    if (anchor & 32) y -= img->height;
+    else if (anchor & 2) y -= img->height >> 1;
+    for (r = 0; r < img->height; ++r) {
+        int dy = y + r;
+        if (dy < fb->clip_y || dy >= fb->clip_y + fb->clip_h) continue;
+        for (c = 0; c < img->width; ++c) {
+            int dx = x + c;
+            uint32_t p;
+            uint32_t a;
+            if (dx < fb->clip_x || dx >= fb->clip_x + fb->clip_w) continue;
+            p = img->pixels[(size_t)r * (size_t)img->width + (size_t)c];
+            a = p >> 24;
+            if (a == 0) continue;
+            if (a == 255) {
+                fb->pixels[dy * DR_FB_W + dx] = p;
+            } else {
+                uint32_t dst = fb->pixels[dy * DR_FB_W + dx];
+                uint32_t ia = 255 - a;
+                uint32_t rr = (((p >> 16) & 255) * a + ((dst >> 16) & 255) * ia) / 255;
+                uint32_t gg = (((p >> 8) & 255) * a + ((dst >> 8) & 255) * ia) / 255;
+                uint32_t bb = ((p & 255) * a + (dst & 255) * ia) / 255;
+                fb->pixels[dy * DR_FB_W + dx] = 0xFF000000u | (rr << 16) | (gg << 8) | bb;
+            }
+        }
     }
 }

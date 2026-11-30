@@ -1,0 +1,268 @@
+#ifndef DR_GAME_H
+#define DR_GAME_H
+
+#include "audio.h"
+#include "sprite.h"
+#include "world.h"
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+    DR_TICK_MS = 50,         /* 20 FPS (i.run() 50ms frame period) */
+    DR_TILE_PX = 24,
+    DR_VIEW_Y = 40,
+    DR_VIEW_H = 240,
+    DR_MAX_W = 128,
+    DR_MAX_H = 128,
+    DR_LANG_COUNT = 115,
+    DR_MAX_GATES = 32,
+    DR_MAX_FX = 8
+};
+
+/* J2ME / Diamond Rush key bitmasks (i.g(int)) */
+enum {
+    DR_KEY_UP    = 1u << 0,
+    DR_KEY_DOWN  = 1u << 1,
+    DR_KEY_LEFT  = 1u << 2,
+    DR_KEY_RIGHT = 1u << 3,
+    DR_KEY_FIRE  = 1u << 4,
+    DR_KEY_LSK   = 1u << 5,
+    DR_KEY_RSK   = 1u << 6,
+    DR_KEY_STAR  = 1u << 8
+};
+
+/* Master state machine (i.l) */
+enum dr_state {
+    DR_STATE_SPLASH = 6,
+    DR_STATE_SOUND_PROMPT = 7,
+    DR_STATE_TITLE = 30,
+    DR_STATE_MENU = 4,
+    DR_STATE_WORLD_SELECT = 27,
+    DR_STATE_MEDALLION = 29,
+    DR_STATE_STAGE_MAP = 15,
+    DR_STATE_PLAYING = 1,
+    DR_STATE_PAUSE = 2,
+    DR_STATE_LEVEL_CLEAR = 20,
+    DR_STATE_GAME_OVER = 12,
+    DR_STATE_QUIT = 3
+};
+
+struct dr_map_node {
+    int gx, gy;
+    int kind;
+    int room_id;
+    int n_nbs;
+    int nbs[6][2];
+};
+
+struct dr_world_map {
+    struct dr_map_node stages[24];
+    int count;
+};
+
+struct dr_fx {
+    int active;
+    int x, y;
+    int frame;
+    int anim;    /* i.c[T]: cm.f[7] animation index */
+};
+
+struct dr_game {
+    /* Video & audio subsystems */
+    struct dr_fb fb;
+    struct dr_audio audio;
+    int has_audio;
+
+    /* State machine & input */
+    enum dr_state state;
+    uint32_t frame;          /* i.aN */
+    uint32_t keys;           /* i.W (held) */
+    uint32_t prev_keys;      /* edge detection */
+    uint32_t pressed;        /* newly pressed this tick */
+    int menu_row;
+    int pause_row;
+    int sound_choice;
+    int select_world;
+    int select_room;
+    int state_timer;
+
+    /* Localized strings (lang.f) */
+    uint8_t *lang_buf;
+    const char *lang[DR_LANG_COUNT];
+    int lang_count;
+
+    /* World binary data (w0.bin, w1.bin, w2.bin) */
+    uint8_t *world_data[3];
+    size_t world_size[3];
+    size_t world_rooms[3];
+    int cur_world;           /* i.ap (0=Angkor, 1=Scotland, 2=Tibet) */
+    int cur_room;            /* i.aq */
+    int loaded_world_gfx;    /* -1 if none loaded */
+
+    /* Core & common sprites */
+    struct dr_sprite sp_logo;        /* ui.f[0] */
+    struct dr_sprite sp_font;        /* ui.f[1] (a[41]) */
+    struct dr_sprite sp_hud;         /* ui.f[2] (a[0]) */
+    struct dr_sprite sp_ui;          /* ui.f[3] (a[18]) */
+    struct dr_sprite sp_player;      /* o.f[0] */
+    struct dr_sprite sp_exit;        /* cm.f[0] */
+    struct dr_sprite sp_gate;        /* cm.f[1] (a[56]) */
+    struct dr_sprite sp_diamond;     /* cm.f[2] (a[59]) */
+    struct dr_sprite sp_dust;        /* cm.f[3] (a[13]) */
+    struct dr_sprite sp_heart;       /* cm.f[4] */
+    struct dr_sprite sp_lock;        /* cm.f[5] (a[18] padlock) */
+    struct dr_sprite sp_checkpoint;  /* cm.f[6] (a[43]) */
+    struct dr_sprite sp_fx;          /* cm.f[7] (a[9]) */
+
+    /* World-specific sprites ({0,1,2}.f) */
+    struct dr_sprite sp_boulder;     /* {w}.f[0] (a[60]) */
+    struct dr_sprite sp_leaves;      /* {w}.f[1] (a[16]) */
+    struct dr_sprite sp_terrain;     /* {w}.f[2] (a[42]) */
+    struct dr_sprite sp_bg;          /* {w}.f[3] (a[8][0]) */
+
+    /* Original title & menu artwork (spl.f[0..2] PNGs) */
+    struct dr_img img_title_bg;      /* spl.f[0] (240x320) */
+    struct dr_img img_title_logo;    /* spl.f[1] (240x320) */
+    struct dr_img img_title_copy;    /* spl.f[2] (85x10) */
+    struct dr_sprite sp_perfect;     /* ui.f[4] (a[28][0]) */
+
+    /* Original World Map & Stage Select sprites (mmv.f, ms.f, map_*.out) */
+    struct dr_sprite sp_world_map;   /* mmv.f[0] (a[10]) */
+    struct dr_sprite sp_world_gem[3];/* mmv.f[1..3] (a[54..52]) */
+    struct dr_sprite sp_map_cursor;  /* mmv.f[4] (a[55]) */
+    struct dr_sprite sp_stage_pins;  /* ms.f[0] (a[17]) */
+    struct dr_sprite sp_stage_scroll;/* ms.f[1] (a[23]) */
+    struct dr_sprite sp_stage_bg[3]; /* ms.f[2..4] (a[24..26]) */
+    struct dr_world_map stage_maps[3];
+    int select_stage;
+
+    /* Generic sprites (gen0..gen4.f) */
+    struct dr_sprite sp_keys;        /* gen0.f[2] */
+    struct dr_sprite sp_crumble;     /* gen0.f[3] (a[7], tile 54 crumbling dust) */
+    struct dr_sprite sp_statue;      /* gen0.f[4] / gen2.f[1] (a[3]) */
+    struct dr_sprite sp_mallet_item; /* gen1.f[9] (a[7], 3x 24x23 Mystic/Stone/Strong Hammer icons) */
+    struct dr_sprite sp_explosion;   /* gen0.f[7] (a[20], tile 30 weak stone / barrel) */
+    struct dr_sprite sp_arrow;       /* gen3.f[0] (a[15], obj 31 tutorial arrow) */
+    struct dr_sprite sp_demo[3];     /* demoSpr.bin[0..2] (cutscene portraits) */
+    uint8_t *demo_data;              /* demo.f cutscene script table */
+    size_t demo_size;
+    struct dr_sprite sp_spikes;      /* gen0.f[9] (a[12]) */
+    struct dr_sprite sp_trap_jet;    /* gen1.f[0] (g[] a[4]) */
+    struct dr_sprite sp_spear;       /* gen1.f[1] (a[11]) */
+    struct dr_sprite sp_spider;      /* gen1.f[5] (Angkor/Tibet snakes) */
+    struct dr_sprite sp_snake;       /* gen1.f[7] (Bavaria spiders) */
+    struct dr_sprite sp_chest_silver;/* gen2.f[2] (a[8], obj 14) */
+    struct dr_sprite sp_switches;    /* gen2.f[8] (a[45], obj 8/9 wall keyholes) */
+    struct dr_sprite sp_button;      /* gen2.f[9] (a[26], obj 6 floor button) */
+    struct dr_sprite sp_compass_item;/* gen3.f[1] (a[29][0] overhead compass) */
+    struct dr_sprite sp_chest;       /* gen3.f[3] (a[22], obj 33) */
+    struct dr_sprite sp_yeti;        /* gen4.f[1] (a[38], Tibet tile 49) */
+
+    /* Active room grid (1:1 with i.java) */
+    int width, height;               /* av, aw */
+    int8_t tiles[DR_MAX_H][DR_MAX_W];   /* byte[][] a */
+    int8_t offset[DR_MAX_H][DR_MAX_W];  /* byte[][] b */
+    int8_t wake[DR_MAX_H][DR_MAX_W];    /* byte[][] c */
+    int32_t obj[DR_MAX_H][DR_MAX_W];    /* int[][] a */
+    int32_t flags[DR_MAX_H][DR_MAX_W];  /* int[][] b */
+
+    /* Checkpoint snapshot */
+    int has_checkpoint;
+    int8_t cp_tiles[DR_MAX_H][DR_MAX_W];
+    int32_t cp_obj[DR_MAX_H][DR_MAX_W];
+    int32_t cp_flags[DR_MAX_H][DR_MAX_W];
+    int cp_x, cp_y;
+    int cp_gems, cp_red_gems, cp_rkeys, cp_bkeys;
+    int cp_lock_gems;
+    int cp_mallet_level;
+    int cp_puzzle_zone;
+    int8_t cp_puzzle_rem[32];
+
+    /* Player state */
+    struct dr_anim player_anim;      /* g[] a[0] */
+    struct dr_anim trap_anim;        /* g[] a[4] (wall flame/dart jet) */
+    int px, py;                      /* aP, aQ */
+    int move_off;                    /* aR (18..0, -6/tick) */
+    int move_dir;                    /* bQ (1=U, 2=R, 3=D, 4=L) */
+    int facing_dir;                  /* aS & 7 (last non-zero dir) */
+    int turning;                     /* aS & 0x1000 (rotate in place before move) */
+    int turn_cooldown;               /* int i.b (10 ticks: no turn-in-place while > 0) */
+    int pushing;                     /* aS & 8 */
+    int push_timer;                  /* aX (6 -> -1 = 7 ticks) */
+    int intro_steps;                 /* an (scripted opening walk) */
+    int hp;                          /* n (0..4) */
+    int max_hp;                      /* i[8] (4) */
+    int lives;                       /* ao (starts 5) */
+    int invuln_ticks;                /* b */
+    int dead_ticks;                  /* death sequence timer */
+    int exiting;                     /* v */
+    int exit_dir;                    /* p */
+    int cam_freeze;                  /* ak: hold camera after a cutscene until movement */
+    int key_unlock_anim;             /* 0=none, else 17/18 key-in-lock animation */
+    int key_unlock_x, key_unlock_y;  /* adjacent lock tile being unlocked */
+    int key_unlock_consumed;         /* key has been spent this animation */
+    int pending_cp;                  /* u */
+    int cp_threshold;                /* ax */
+    uint32_t cp_banner_until;        /* Z */
+    uint32_t room_banner_until;      /* bn */
+
+    /* Collectibles & progress */
+    int gems;                        /* aZ */
+    int red_gems;                    /* bb */
+    int total_gems;                  /* aY */
+    int total_red_gems;              /* ba */
+    int stage_hits;                  /* bc */
+    int stage_retries;               /* bd */
+    int rkeys;                       /* aU */
+    int bkeys;                       /* aV */
+    int mallet_level;                /* i[9]: 0=none, 1=Mystic Mallet, 2=Stone, 8=Strong */
+    int mallet_hit_done;             /* aS & 0x2000: hit applied this swing */
+    int puzzle_zone;                 /* cm: active obj 26 puzzle zone (-1=none) */
+    int8_t puzzle_rem[32];           /* m[]: remaining enemies in obj 17 zone */
+    int has_compass;                 /* i.n (enabled by tile 42 Compass chest) */
+    int compass_dir;                 /* i.ac (0..15 needle direction) */
+    int cp_coords[16][2];            /* i.k[id*2..+1] */
+    int cp_count;                    /* number of checkpoints in room */
+    int exit_x, exit_y;              /* room exit coords for compass */
+    int pickup_tile;                 /* aD (tile shown overhead in anim 40/48, -1=none) */
+    int pickup_count;                /* aC (number shown next to overhead item) */
+    uint64_t last_chest_ms;          /* i.j (5s threshold for anim 40 vs 48) */
+    int chest_sfx_played;            /* tracks SFX_CHEST_REWARD trigger */
+    int chest_fx_anim;               /* pending bQ() particle anim (-1 none) */
+    int lock_x, lock_y, lock_gems;   /* Q, R, P (tile 12 diamond lock door) */
+    int seal_vanish;                 /* Room 13 seal vanish flag */
+    int tut_reset_mode;              /* 13 or 16 in Room 13 forced-reset tutorial */
+    int cs_walk_started;             /* tracks op 10 move/push start */
+    int dialogue_id;                 /* active dialogue/cutscene script (-1=none) */
+    int cs_step, cs_nsteps, cs_tick; /* c.java step index, count, step tick b */
+    int cs_show_face;                /* c.a portrait visible */
+    int cs_cx, cs_cy;                /* c.c, c.d portrait coords */
+    int cs_face, cs_bg, cs_emo;      /* c.e, c.f, c.g portrait frames */
+    int cs_cam_sx, cs_cam_sy;        /* camera pan start coords */
+    int cs_box_x, cs_box_y, cs_line; /* sliding dialogue box state */
+    int cs_flash_cnt;                /* screen flash counter */
+    uint32_t cs_flash_col;           /* screen flash RGB */
+    uint8_t cs_script[512];          /* active cutscene script slice */
+    size_t cs_script_len, cs_pos;
+    uint32_t cs_done_mask;
+
+    /* Camera & effects */
+    int cam_x, cam_y;                /* ar, as */
+    int cam_tx, cam_ty;              /* at, au */
+    int shake;                       /* bj */
+    struct dr_fx fx[DR_MAX_FX];
+    int fx_head;
+
+    /* Packs directory path for on-demand world loading */
+    char packs_dir[512];
+};
+
+int dr_game_init(struct dr_game *g, const char *packs_dir);
+void dr_game_free(struct dr_game *g);
+int dr_game_load_room(struct dr_game *g, int world, int room);
+void dr_game_restore_checkpoint(struct dr_game *g);
+void dr_game_set_keys(struct dr_game *g, uint32_t keys);
+void dr_game_tick(struct dr_game *g, uint64_t now_ms);
+void dr_game_render(struct dr_game *g);
+
+#endif

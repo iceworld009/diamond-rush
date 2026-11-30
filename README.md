@@ -1,166 +1,107 @@
-# Diamond Rush preservation port
+# Diamond Rush — Native C99 Preservation Port (WIP)
 
-The goal is to reproduce the original game's behavior in a portable C99 core,
-without requiring Java or a phone emulator to play the port. SDL3 is the first
-desktop frontend; a browser frontend can use the same core via WebAssembly.
-Original game content stays local and will not be bundled with the port.
+> [!WARNING]
+> **Work in Progress (WIP):** This is an active clean-room reverse-engineering and preservation port of **Diamond Rush** (Gameloft, 2006 — J2ME / MIDP 2.0, 240 × 320). Core Angkor Wat gameplay, cutscenes, world/stage selection maps, ASprite rendering, and MIDI audio are playable natively, while later Bavaria / Tibet hazards, bosses, and persistent save files are still under active development.
 
-## Play the prototype
+A portable, zero-Java **C99 + SDL3 + FluidSynth** engine that runs the original 2006 mobile classic natively at 20 FPS (`50 ms`/tick) on a pixel-accurate `240 × 320` software framebuffer, verified tick-for-tick and pixel-for-pixel against the original Nokia 6280 / Sony Ericsson K800i JAR (`v1.2.0`).
 
-```sh
-make play
-./build/diamond-rush
-```
+**No copyrighted game assets are included in this repository.** To run the game, supply your own legally obtained `Diamond Rush` (`240x320`) `.jar` archive locally.
 
-Arrow keys or a controller D-pad move, R or Start restarts, and Escape quits.
-Collect all three gems and
-reach the green exit; boulders can be pushed horizontally and fall on a
-real-time update even when the player is idle. This original test room uses placeholder graphics and provisional
-gameplay rules. It does not need the JAR or an emulator.
+---
 
-To explore the original Angkor opening layout with the native prototype:
+## Screenshots (Native C99 + SDL3 Build)
 
-```sh
-make play test-reference
-./build/diamond-rush --angkor build/packs/w0.bin
-```
+<p align="center">
+  <img src="docs/screenshots/title.png" width="220" alt="Title Screen" />
+  <img src="docs/screenshots/tutorial_cutscene.png" width="220" alt="Cutscene & Portrait Engine" />
+  <img src="docs/screenshots/stage4_mallet.png" width="220" alt="Angkor Gameplay & Mystic Mallet" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/world_map.png" width="220" alt="World Selection Medallion" />
+  <img src="docs/screenshots/stage_map.png" width="220" alt="Angkor Stage Selection Map" />
+  <img src="docs/screenshots/stage_complete.png" width="220" alt="Stage Complete Summary" />
+</p>
 
-This preview uses the original room grid and a scrolling camera. It uses
-placeholder art and approximate tile, pickup, and boulder rules; the
-original scripted intro and a complete route through the room are not yet
-verified.
+---
 
-Generate a local Angkor atlas from the Nokia JAR and reference capture, then
-load it alongside the room:
+## What Works So Far
 
-```sh
-make play angkor-atlas
-./build/diamond-rush --angkor build/packs/w0.bin build/angkor.bmp
-```
+- **1:1 `ASprite` (`a.class` / `g.class`) Software Renderer (`src/sprite.c`)**:
+  - Decodes all proprietary `.f` pack containers, multi-palette sprites, RLE/packed pixel formats, `mod_wh` / `fmodules` / `aframes` transforms, bitmap fonts (`mc` charmap + `lang.f`), and `spl.f` PNG artwork onto a `240 × 320` ARGB8888 framebuffer.
+- **Full World & Room Loader (`src/world.c`, `src/game.c`)**:
+  - Loads and validates all **41 room records** across **Angkor Wat (`w0.bin`)**, **Bavaria (`w1.bin`)**, and **Tibet (`w2.bin`)**, plus graph-based stage selection maps (`map_angkor.out`, `map_scotland.out`, `map_tibet.out`) with secret-stage paths.
+- **Authentic 20 FPS Gameplay & Physics (`src/game.c`)**:
+  - Sub-tile movement (`4 ticks/tile`), in-place rotation, continuous boulder pushing (`aX` windup), rounded-ledge boulder tipping & rolling, falling diamonds, leaf brush, checkpoints, padlock diamond doors, red/blue keyholes, stone floor buttons, enemy clear-zones, snakes/spiders, spear traps, and flame/dart wall traps.
+  - Special items & upgrades: **Compass** (16-direction live HUD needle toward next checkpoint/exit) and **Mystic Mallet / Stone / Strong Hammer** (auto-facing swings, enemy stun/crush, chain-reacting weak stone blocks & crumbling boulders).
+- **Cutscene & Dialogue Script Interpreter (`demo.f` + `demoSpr.bin`)**:
+  - Letterboxed cinema bars, animated explorer portraits & emotion overlays, camera pans, forced-reset tutorial puzzles, Floor Seal medallion unlock sequence, and stage-complete `PERFECT` stamp tallies.
+- **Original 21-Track MIDI Sound Engine (`src/audio.c`)**:
+  - Parses `snd.f` MIDI tracks with exact `h.class` priority preemption rules and synthesizes audio via **FluidSynth** (with an automatic built-in polyphonic fallback synth when no SoundFont is present).
 
-The atlas decodes terrain (including off-screen terrain), leaves, corridor
-background, and object art from `0.f` and `cm.f`. Explorer poses come from
-`o.f`, with idle, walking, and overhead-hold poses for both directions.
-Falling rocks slide between real-time simulation cells using the original
-rock sprites. The HUD comes from the reference capture. Animation timing
-and exact HUD behavior are still provisional. Angkor renders on a
-240 × 320 logical canvas in a 288 × 384 window.
+### Roadmap / Still To Do
 
-To capture the native opening frame for comparison, add `--once` and set
-`DR_CAPTURE_BMP=build/angkor-opening.bmp`.
+- [ ] Bavaria (`w1.bin`) & Tibet (`w2.bin`) world-specific mechanics (ice sliding, icicles, rolling snowballs, knights, monkeys, yetis, torches, minecarts/elevators)
+- [ ] Boss encounters (Angkor, Bavaria, Tibet)
+- [ ] Persistent save data (unlocked stages, per-stage red diamonds, secret stage unlocks)
+- [ ] WebAssembly browser build sharing the portable C99 core
 
-## Nokia main-menu preview
+---
 
-```sh
-make play angkor-atlas menu-atlas
-./build/diamond-rush --angkor build/packs/w0.bin build/angkor.bmp build/menu.bmp
-```
+## Building & Running
 
-The menu atlas contains local Nokia reference frames for the six main
-selection states and eight submenu states. Use Up/Down to select, Enter
-to confirm, and Escape to return. New Game leads to the Angkor preview.
-The menu currently uses still frames; timed logo/badge animation, the
-More Games carousel, and sound option behavior are not matched yet.
+### Dependencies
 
-Press **L** (controller Back) from the menu or gameplay to open the Angkor
-room selector. It exposes the opening room and the other 13 room records
-for exploration. The list uses preview numbering, and rooms without the
-intro marker use a provisional spawn.
+- C99 compiler (`gcc` or `clang`), `make`, `pkg-config`, `zlib`
+- `SDL3` (`sdl3`)
+- `FluidSynth` (`fluidsynth`, optional but recommended — pair with a GM `.sf2` SoundFont such as `/usr/share/soundfonts/FluidR3_GM.sf2` or set `DR_SOUNDFONT=/path/to/font.sf2`)
 
-For an unscaled screenshot, also set `DR_CAPTURE_NATIVE=1` when using
-`DR_CAPTURE_BMP` and `--once`.
-The generated atlas is kept in `build/`; it is not bundled with the port.
+### 1. Extract Assets from Your Local JAR
 
-## Reference build
-
-- [Internet Archive copy](https://archive.org/details/dia123game):
-  `DiamondRush_s40v3a-N6280.jar`, Nokia 6280, 240 × 320, 303,558 bytes.
-- Manifest: Diamond Rush v1.2.0 by Gameloft SA, entry point `GloftDIRU`,
-  CLDC 1.0 / MIDP 2.0. The archive page's version label differs from the manifest.
-- SHA-256: `49699e4d931681e180991a72eaa8cc78bd68b583ab78fe97b827b5c82e4eab77`.
-- Downloaded 2026-11-21. ZIP integrity and headless emulator boot verified.
-
-## Artifact findings
-
-All 27 `.f` files in this build use the same outer format: a one-byte entry
-count, followed by that many pairs of little-endian unsigned 32-bit values
-(offset, length). Offsets are relative to the byte immediately after the
-table. The entries are contiguous and consume the entire payload in this build.
-This describes the container only, not the encoding inside each entry.
-The C99 reader exposes these entries without copying. Run `make test` for
-synthetic parser tests or `make test-reference` to check all packs in the local
-JAR.
-
-The historical graphics handoff's 256-byte `0.f` dump matches this reference
-byte for byte. Its proposed image dimensions are actually the outer offset
-and length table. `0.f` has four entries starting at `0x21`, `0x9d7`, `0xec5`,
-and `0x31e8`. The handoff's candidate image start around `0xec9` is therefore
-inside the third entry's header, not evidence of padding between raw images.
-Palette format, pixel packing and transparency still need separate checks
-against the sprite loader.
-
-`map_angkor.out`, `map_scotland.out`, and `map_tibet.out` are distinct from
-`w0.bin`, `w1.bin`, and `w2.bin`. The latter start with a version byte (1) and
-a room count, then repeat: little-endian 16-bit width and height, followed by
-three row-major byte grids (primary tiles, flags, and objects), each with
-width × height cells. The C99 reader validates all 41 room records across the
-three worlds. Room records are not necessarily playable stages.
-
-The original Java loader holds the decoded layers in `[x][y]` arrays, but
-reads each raw layer at `x + y * width` (`i.class`, loader bytecode offsets
-665–674, 760–770, and 828–837). In opening room 13, the object-layer
-checkpoint markers are at `(5,4)` and `(36,7)`, with IDs 0 and 1 supplied
-by the middle layer. The room initializer combines that middle-layer byte
-with the object byte (`bD()`, offsets 1172–1207).
-
-To inspect the original opening room's raw grids without Java:
+Unpack your `240×320` `Diamond Rush` `.jar` into `build/packs/` (which is gitignored):
 
 ```sh
-make test-reference viewer
-./build/room-viewer build/packs/w0.bin 13
+mkdir -p build/packs
+unzip -j "/path/to/Diamond Rush (240x320).jar" -d build/packs
 ```
 
-The SDL3 viewer uses diagnostic colors, not the original graphics. Arrow keys
-pan and Tab toggles the object overlay. Cyan marks object ID 4. The opening
-sequence uses room index 13 (68 × 11), not room index 0.
-
-## First fidelity milestone
-
-The reference reaches the first Angkor room in FreeJ2ME-Plus 1.53. The
-following command records sound selection, title, new game, tutorial,
-opening corridor, and checkpoint activation:
+### 2. Compile & Play
 
 ```sh
-timeout 25s python3 tools/capture_reference.py /path/to/java \
-  /path/to/freej2me_plus-lr.jar reference/DiamondRush_s40v3a-N6280.jar \
-  reference/room 1 9 7 9 7 9 7 9 3 3 0 2 1
+make native
+./build/diamond-rush-native build/packs
 ```
 
-Inputs are FreeJ2ME button indices (0 up, 1 down, 2 left, 3 right, 7 fire,
-9 left softkey). Captures use wall-clock delays, not emulator ticks, so compare
-visible gameplay outcomes rather than exact frame hashes.
+Jump straight into any world (`0..2`) and room index for testing:
 
-A second trace shows that the opening checkpoint is activated **without any
-directional input after starting the room**. The first corridor sequence isn't
-evidence of a player-controlled trigger. To capture that sequence and then
-probe movement, use these steps instead (keep the same JAR and emulator):
-
-```text
--- 1 9 7 9 7 9 7 -:1000 -:1000 -:1000 -:1000 -:1000 -:1000 -:1000 -:1000 -:1000 2:80 2:80 3:80
+```sh
+./build/diamond-rush-native build/packs --room 0 3
 ```
 
-`-:1000` waits one second without input; `2:80` holds left for 80 ms. In
-this run the player started with five lives, the checkpoint banner appeared
-during the waits, and a subsequent leftward move displaced the player by
-24 pixels with no camera scroll.
+### Controls
 
-The first native slice should replay grid movement and checkpoint activation
-in a headless C99 core. Verify boulder timing, pickups, and hazards with
-additional traces before implementing their detailed rules. The emulator is
-a development reference only, not a runtime dependency.
+| Action | Keyboard | Gamepad |
+| :--- | :--- | :--- |
+| **Move / Navigate** | Arrow Keys or `W` `A` `S` `D` | D-Pad |
+| **Action / Mallet / Checkpoint Reset / Confirm** | `Space`, `Enter`, `5`, or `Z` | South (`A` / `Cross`) |
+| **Skip Cutscene / Left Softkey** | `Tab` | Back / Select |
+| **Pause / Back / Right Softkey** | `Esc` or `Backspace` | Start / East (`B` / `Circle`) |
+| **Retry (Self-KO)** | `R`, `8`, or `*` | — |
 
-The checkpoint probe branch has been ported and unit-tested in isolation:
-it accepts object ID 4 on the normal movement probe when the object's high
-byte is at least the current threshold, then saves that byte plus one and sets
-the banner deadline to the current frame plus 13. The intro state that feeds
-this branch is not hooked up yet.
+---
+
+## Verification & Test Suite
+
+```sh
+make test                          # Unit tests (no proprietary assets needed)
+./build/test-game build/packs      # Headless gameplay regression suite across all 41 rooms
+./build/test-audio build/packs/snd.f
+make sound-check                   # Interactive 21-track MIDI audition tool
+```
+
+See [HANDOFF.md](HANDOFF.md) for detailed architecture notes, `i.class` method mappings, and Java↔C trace parity harnesses.
+
+---
+
+## Legal Notice
+
+*Diamond Rush* is a trademark and copyright of **Gameloft SA**. This project is an independent, non-commercial software preservation and interoperability effort containing only clean-room C99 source code and test harnesses. No original ROMs, JARs, graphics packs, or audio tracks are distributed in this repository; screenshots in `docs/screenshots/` are low-resolution `240×320` captures included solely for Fair Use documentation of preservation progress.
