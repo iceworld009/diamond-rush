@@ -2791,7 +2791,9 @@ static void apply_mallet_hit(struct dr_game *g, uint64_t now_ms)
                                 fl &= 0x7FFFFFFF;
                         }
                         play_sfx(g, SFX_CRUSH, now_ms);
-                        g->flags[ny][nx] = (fl & ~0xFF) | 0x78; /* clear dir 0..2, set stun=15 */
+                        /* i.java:7713-7726 keeps bits 0..2 (dir); only bits 3..7
+                         * are replaced with the stun value 0x78. */
+                        g->flags[ny][nx] = (fl & ~0xF8) | 0x78;
                         g->offset[ny][nx] = 0;
                     }
                 }
@@ -4213,6 +4215,12 @@ static void render_world(struct dr_game *g)
                      * Palette 0 for tile 19, palette 1 for tile 43 (red). */
                     struct dr_sprite *esp =
                         (g->cur_world == 1) ? &g->sp_snake : &g->sp_spider;
+                    /* i.c(byte) sets bN/bO = offset*g[dir] with no bounce/bit-9
+                     * transform. Bit 9 is part of the red-snake chase counter
+                     * (bits 8..11), so the generic `fl & 512` bounce above must
+                     * not be applied here or the sprite jitters during a chase. */
+                    int snx = sx + off * DIR_G[dir];
+                    int sny = sy + off * DIR_G[dir + 8];
                     if (esp->n_anims > 0) {
                         int stun = (fl >> 3) & 0x1F;
                         int anim_id, af, nf;
@@ -4235,7 +4243,7 @@ static void render_world(struct dr_game *g)
                             nf = dr_sprite_anim_frames(esp, anim_id);
                             af = nf > 0 ? (int)((g->frame >> 1) % (uint32_t)nf) : 0;
                         }
-                        dr_sprite_draw_aframe(esp, fb, anim_id, af, ox, oy, 0);
+                        dr_sprite_draw_aframe(esp, fb, anim_id, af, snx, sny, 0);
                         esp->cur_palette = saved_pal;
                     }
                     break;

@@ -1,11 +1,80 @@
-# Latest handoff (2026-12-01)
+# Latest handoff (2026-12-01, evening session)
 
-**State:** committed locally ("Fix medallion alignment, ...") but `git push origin main` was cancelled - run it (needs network). `make test` and `./build/test-game build/packs` pass.
+**State:** `make test` is green. This session's only code change is the red-snake
+render/stun fix in `src/game.c` (see below). Pushed to `origin/main`.
 
-**Done (src/game.c, audio.c/h):** medallion gem centering/flight, 2D world-select + stage-map nav (no wraparound), upward gem pickup, foreground vines (obj>=80), MIDI end_tick audio release + chest SFX preemption, key unlock anim left/right, riddle camera pan + objective banner, diagonal wake on blocker removal.
+### Fixed this session
 
-**Angkor boss (done, commit after 35b4791):** `tick_angkor_boss()` in src/game.c ports i.java bu(); render in render_world Pass 1c + HP bar; tile 51-53 crystal -> DR_STATE_MEDALLION; boulder-push block in try_move. Covered by an end-to-end test in tests/game.c (arena -> 3 hits -> exit gate opens -> chest -> medallion). Screenshot: docs/screenshots/angkor_boss.png.
-**Caveats:** state-5 rise timing follows the decompile literally (instant hover); boss tick is not paused during cutscenes beyond the existing early returns. Regression tests added for stage-map nav, upward gem pickup, medallion flow; medallion alignment visually verified. Key-animation visual check still not done.
+1. **Red snake (`tile 43`) chase "stuck + visual glitch"** (`src/game.c`, `render_world` case 19/43).
+   - Root cause: the generic layer-0 object render computed `ox/oy` with the falling-object
+     "bounce" transform `(fl & 512)`. For red snakes bit 9 is part of the 12-step chase counter
+     (bits 8..11), so every odd chase value (11, 9, 7, 5, 3, 1) flipped the X offset
+     (`-off*g[dir]`) and added a parabolic Y bounce (`off*off/24`). The sprite jittered and
+     appeared stuck while the snake was chasing.
+   - Fix: the snake case now uses `snx = sx + off*DIR_G[dir]`, `sny = sy + off*DIR_G[dir+8]`,
+     exactly like Java `i.c(byte)` (`i.java:5848-5901`), which never applies the bit-9 transform.
+   - Also aligned the mallet-stun write with `i.c(int,int,int)` (`i.java:7713-7726`): the flag
+     write now preserves direction bits 0..2 (`(fl & ~0xF8) | 0x78`) instead of clearing bits 0..7.
+
+2. **Chest-under-boulder is NOT a port bug** (investigated, no change made).
+   - The original JAR also draws the held chest item at `player.y - 24`, i.e. over a boulder in
+     the tile above. Captured the real data case `w0.bin` room 10, chest `(43,16)` with boulders
+     `(43,15)/(43,14)` from the original via a throwaway `RoomShot.java` harness: it renders the
+     blue key over the boulders exactly like the port. Do not "fix" this without diverging from
+     the original.
+
+### Open items (priority order for the next machine)
+
+1. **Spreading-fire level (W2 / Tibet) — not implemented.** Tiles `44/45/46/48` are the fire
+   chain and have no update/render in the port.
+   - Tick dispatch: `i.java:11857-11865` — `case 44 -> bK()`, `45 -> aL()`, `46 -> bJ()`,
+     `48 -> bG()`/`d(byte)`. Render dispatch: `i.java:4094-4110` — `48 -> Z()`, `46 -> ad()`,
+     `45 -> aK()`, `44 -> ae()`.
+   - Core is `bK()` (`i.java:12455-12570`): `stage = (flags>>3)&7`.
+     - stage 0: if the player is in the same column below the fire and within view, set flags=10
+       (ignited).
+     - stage 1: countdown, then tile -> 34.
+     - stage 3: spreads down one tile/tick; handles tiles 10,19,43,45,46,49 (kill/clear),
+       30 (bomb, SFX 11), 18, 21; ignites the player via `a(1,48,0)`.
+     - stage 4: advances the fire animation (`a[27]`, module 4).
+   - `aL()` (6211) / `bJ()` (12254) are the burning variants; `Z()` (4626) is the boulder/ash
+     object. Tiles 34/35/37/38 in W1 (Bavaria) are still unimplemented too.
+2. **Player burn when hit by fire (low priority, requested).** Damage helper
+   `a(int,int,int)` (`i.java:538-600`) sets `aS` anim bits + `C(5)` (SFX_HURT). The scripted
+   "on fire" flame is `this.r`, drawn by `ax()` (`i.java:5590`) above the player, set in `bA()`
+   when the player reaches tile `(46,7)` and cleared at `i.java:14048`. Decide whether "hit by a
+   fire enemy" = fireball `tile 11` or fire `tile 44` should set the burn state.
+3. **Four approved regression tests still missing from `tests/game.c`:**
+   - foreground vine (`obj >= 80`) contributes pixels and draws over the player;
+   - chest SFX 3 (open) then SFX 4 (reward), plus SFX 3 preempting a live SFX 4;
+   - key-unlock anim 17/18 frame-0 overhead key pixel check + rendered PPM/PNG;
+   - diagonal gem roll onto a cleared side cell.
+4. **Red-snake movement re-check (optional).** The visual glitch is fixed. The chase/return-home
+   movement matches Java `a(x,y,tx,ty,true)` (`i.java:12950-12999`) and `e(byte)`
+   (`i.java:13005-13153`); when the only path cell is blocked the chase counter still drains
+   (Java does the same). If it still looks wrong, re-trace with the JAR (see tooling below).
+
+### Throwaway tooling (in `/tmp`, NOT committed)
+
+- `/tmp/RoomShot.java` — boots the original JAR, jumps to `(world, room, px, py)`, ticks, and
+  dumps PPM frames. Compile with:
+  `javac -d build/midp_classes -cp "build/midp_classes:build/jar_classes:build/res_store.jar" /tmp/RoomShot.java`
+  Run with:
+  `java -Djava.awt.headless=true --patch-module java.base=build/res_store.jar -cp "build/midp_classes:build/jar_classes:build/res_store.jar" RoomShot <w> <r> <px> <py> <outdir> <ticks>`
+- `/tmp/DumpFields.java` — reflection dump of the JAR's static `int[][]/byte[][]` at a tile.
+  It currently hangs on boot (needs the same `state == 1` wait loop as `RoomShot`).
+
+### Earlier context (still true)
+
+- Done previously (`src/game.c`, `audio.c/h`): medallion gem centering/flight, 2D world-select +
+  stage-map nav (no wraparound), upward gem pickup, foreground vines (obj>=80), MIDI end_tick
+  audio release + chest SFX preemption, key unlock anim left/right, riddle camera pan + objective
+  banner, diagonal wake on blocker removal.
+- **Angkor boss:** `tick_angkor_boss()` ports `i.java bu()`; render in `render_world` Pass 1c +
+  HP bar; tile 51-53 crystal -> `DR_STATE_MEDALLION`; boulder-push block in `try_move`. Covered by
+  an end-to-end test in `tests/game.c`. Screenshot: `docs/screenshots/angkor_boss.png`.
+- **Caveats:** state-5 rise timing follows the decompile literally (instant hover); boss tick is
+  not paused during cutscenes beyond the existing early returns.
 
 # Diamond Rush: 1:1 C99 Port Handoff
 
