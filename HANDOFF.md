@@ -25,20 +25,31 @@ render/stun fix in `src/game.c` (see below). Pushed to `origin/main`.
 
 ### Open items (priority order for the next machine)
 
-1. **Spreading-fire level (W2 / Tibet) — not implemented.** Tiles `44/45/46/48` are the fire
-   chain and have no update/render in the port.
-   - Tick dispatch: `i.java:11857-11865` — `case 44 -> bK()`, `45 -> aL()`, `46 -> bJ()`,
-     `48 -> bG()`/`d(byte)`. Render dispatch: `i.java:4094-4110` — `48 -> Z()`, `46 -> ad()`,
-     `45 -> aK()`, `44 -> ae()`.
-   - Core is `bK()` (`i.java:12455-12570`): `stage = (flags>>3)&7`.
-     - stage 0: if the player is in the same column below the fire and within view, set flags=10
-       (ignited).
-     - stage 1: countdown, then tile -> 34.
-     - stage 3: spreads down one tile/tick; handles tiles 10,19,43,45,46,49 (kill/clear),
-       30 (bomb, SFX 11), 18, 21; ignites the player via `a(1,48,0)`.
-     - stage 4: advances the fire animation (`a[27]`, module 4).
-   - `aL()` (6211) / `bJ()` (12254) are the burning variants; `Z()` (4626) is the boulder/ash
-     object. Tiles 34/35/37/38 in W1 (Bavaria) are still unimplemented too.
+1. **Spreading-fire escape level = `w0.bin` room 5 (`cur_world==0 && cur_room==5`), 30×75
+   vertical shaft. NOT implemented in the port.** This is *not* the tile-44 chain (those are
+   Tibet/W2); it is a scripted room **mode 1** escape with a rising fire wall and an auto-scrolling
+   camera. The port currently loads W0R5 as an ordinary room (no scroll, no fire).
+   - **Room init** (`M()`, `i.java:2996-3001`): `if (ap==0 && aq==5) { i=1; aa=816; ab=0; }`.
+     `i` is the room mode; mode 1 ticks `bz()` (`i.java:10162-10216`). The port has no mode field.
+   - **Actors** `a[1]` and `a[2]` are `ASpriteInstance`s (`g.class`, created at `i.java:2631-2632`).
+     `a[2]` = the fire wall/flames; `a[1]` = the rising ember grid. The port has no `a[0..5]`
+     actor system (the Angkor boss used custom state instead).
+   - **`bz()`** (`i.java:10162-10216`): triggers on `a[18][63]`; animates `a[2]` 0→1→2; once
+     `a[2].f==2 && a[1].f==0`, auto-scrolls `this.aa` upward (clamped to
+     `aw*24-(as+320-80)` and ≤1704); when `aw*24-aa <= aQ*24+18 && aP<17`, calls
+     `a(i[8], 64, 1)` (death/restart). `bj` drives screen shake (`aw()` fire particles).
+   - **Fire wall render** `av()` (`i.java:5537-5580`): draws `a[2]` at `(240-ar, 1008-as)` and
+     `(336-ar, 1008-as)` while `as+bk` is in `(592,1008)`; `a[1]` ember grid when `aa>=816`;
+     `aw()` (`5581`) draws flickering fire particles; `ay()` (`5596`) draws a red flashing border.
+   - **Fire line render** `Y()` (`i.java:4551-4620`): horizontal fire lines from the class-`b`
+     effect grid `e[]`, using the `a[2]` sprite. The port has **no class-`b` effect grid** yet.
+   - **Player-on-fire** `ax()` (`i.java:5590`): draws `a[15]` flame above the player while `this.r`.
+   - Suggested approach: add a `room_mode` field + `tick_fire_escape()` + a minimal fire-wall
+     renderer (rising band + flicker) gated to W0R5, then port `bz()`/`av()`/`aw()` faithfully.
+     Keep the effect-grid `e[]` as a follow-up if the wall alone is not enough.
+   - Separate, lower-priority: the Tibet fire tiles `44/45/46/48` (W2) use `bK()` (12455),
+     `aL()` (6211), `bJ()` (12254); tick dispatch `i.java:11857-11865`, render `4094-4110`.
+     Tiles 34/35/37/38 in W1 (Bavaria) are also unimplemented.
 2. **Player burn when hit by fire (low priority, requested).** Damage helper
    `a(int,int,int)` (`i.java:538-600`) sets `aS` anim bits + `C(5)` (SFX_HURT). The scripted
    "on fire" flame is `this.r`, drawn by `ax()` (`i.java:5590`) above the player, set in `bA()`
