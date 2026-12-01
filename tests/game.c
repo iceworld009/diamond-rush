@@ -429,6 +429,58 @@ int main(int argc, char **argv)
     assert(g->medallion_slot == 0);
     assert(g->boss_gems & 1);
 
+    /* Regression: stage-map navigation never wraps (UP/DOWN/LEFT/RIGHT only move in-direction) */
+    {
+        int wd, st, d;
+        static const uint32_t dk[4] = { DR_KEY_UP, DR_KEY_DOWN, DR_KEY_LEFT, DR_KEY_RIGHT };
+        for (wd = 0; wd < 3; ++wd) {
+            const struct dr_world_map *wm = &g->stage_maps[wd];
+            for (st = 0; st < wm->count; ++st) {
+                for (d = 0; d < 4; ++d) {
+                    const struct dr_map_node *a, *b;
+                    g->state = DR_STATE_STAGE_MAP;
+                    g->select_world = wd;
+                    g->select_stage = st;
+                    tick_n(g, 1, dk[d]);
+                    tick_n(g, 1, 0);
+                    a = &wm->stages[st];
+                    b = &wm->stages[g->select_stage];
+                    if (g->select_stage != st) {
+                        assert(d == 0 ? b->gy < a->gy : d == 1 ? b->gy > a->gy :
+                               d == 2 ? b->gx < a->gx : b->gx > a->gx);
+                    }
+                }
+            }
+        }
+    }
+
+    /* Regression: walking UP into a resting gem collects it instead of passing through */
+    assert(dr_game_load_room(g, 0, 3));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    {
+        int xx, yy, before;
+        for (yy = 3; yy <= 8; ++yy)
+            for (xx = 3; xx <= 7; ++xx) {
+                g->tiles[yy][xx] = 80; g->obj[yy][xx] = -1;
+                g->flags[yy][xx] = 0; g->offset[yy][xx] = 0;
+            }
+        g->tiles[5][5] = 1; g->tiles[6][5] = -1; g->tiles[7][5] = 80;
+        g->wake[5][5] = 48;
+        g->px = 5; g->py = 6; g->move_off = 0; g->move_dir = 0;
+        before = g->gems;
+        tick_n(g, 1, 0);
+        tick_n(g, 12, DR_KEY_UP);
+        assert(g->gems == before + 1);
+    }
+
+    /* Regression: boss crystal medallion flight ends flush and moves on after the sparkle */
+    g->state = DR_STATE_MEDALLION;
+    g->medallion_slot = 1;
+    g->state_timer = 0;
+    tick_n(g, 200, 0);
+    assert(g->state == DR_STATE_WORLD_SELECT && g->select_world == 2);
+
     dr_game_free(g);
     free(g);
     printf("Game tests passed (intro/checkpoint/pause + all %d rooms across 3 worlds)\n",

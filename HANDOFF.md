@@ -5,7 +5,7 @@
 **Done (src/game.c, audio.c/h):** medallion gem centering/flight, 2D world-select + stage-map nav (no wraparound), upward gem pickup, foreground vines (obj>=80), MIDI end_tick audio release + chest SFX preemption, key unlock anim left/right, riddle camera pan + objective banner, diagonal wake on blocker removal.
 
 **Angkor boss (done, commit after 35b4791):** `tick_angkor_boss()` in src/game.c ports i.java bu(); render in render_world Pass 1c + HP bar; tile 51-53 crystal -> DR_STATE_MEDALLION; boulder-push block in try_move. Covered by an end-to-end test in tests/game.c (arena -> 3 hits -> exit gate opens -> chest -> medallion). Screenshot: docs/screenshots/angkor_boss.png.
-**Caveats:** state-5 rise timing follows the decompile literally (instant hover); boss tick is not paused during cutscenes beyond the existing early returns. **Still TODO:** dedicated regression tests for the 8 earlier fixes, visual check of medallion/key screenshots.
+**Caveats:** state-5 rise timing follows the decompile literally (instant hover); boss tick is not paused during cutscenes beyond the existing early returns. Regression tests added for stage-map nav, upward gem pickup, medallion flow; medallion alignment visually verified. Key-animation visual check still not done.
 
 # Diamond Rush: 1:1 C99 Port Handoff
 
