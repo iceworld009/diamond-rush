@@ -312,6 +312,71 @@ static void save_checkpoint(struct dr_game *g)
     g->has_checkpoint = 1;
 }
 
+/* i.java:3007-3020 / bx(): Angkor Wat boss arena init (w0.bin room 8) */
+static void boss_reset(struct dr_game *g)
+{
+    int x, y;
+    g->boss_mode = 0;
+    g->boss_state = 0;
+    g->boss_prev_state = 0;
+    g->boss_timer = 0;
+    g->boss_sub = 0;
+    g->boss_hp = 0;
+    g->boss_slot = 0;
+    g->boss_breath_on = 0;
+    g->boss_hit_player = 0;
+    g->boss_skip_tick = 0;
+    g->boss_block_x = -1;
+    g->boss_block_y = -1;
+    if (g->cur_world != 0 || g->cur_room != 8)
+        return;
+    for (y = 0; y < g->height; ++y)
+        for (x = 0; x < g->width; ++x)
+            if (g->tiles[y][x] == 50)
+                g->tiles[y][x] = -1;
+    g->boss_mode = 4;
+    g->boss_hp = 3;
+    dr_anim_init(&g->boss_anim, &g->sp_boss, 0, 0, NULL);
+    dr_anim_set(&g->boss_anim, 0);
+    dr_anim_init(&g->boss_breath_anim, &g->sp_trap_jet, 0, 0, NULL);
+    dr_anim_set(&g->boss_breath_anim, 2);
+}
+
+static int boss_gx(const struct dr_game *g)
+{
+    return 10 + g->boss_slot * (2 + (g->boss_slot > 0 ? 1 : 0));
+}
+
+/* i.java:5469-5523 au(): boss world Y per state */
+static int boss_wy(const struct dr_game *g)
+{
+    int n;
+    switch (g->boss_state) {
+    case 1:  n = g->boss_timer; break;
+    case 2: case 3: case 7: n = 40; break;
+    case 4:  n = 40 - (g->boss_timer << 2); break;
+    case 5:  n = 15; break;
+    case 9: case 10: case 11: n = 15 + g->boss_timer * 18; break;
+    default: n = -1000; break;
+    }
+    return 256 - n;
+}
+
+static int boss_oy(const struct dr_game *g)
+{
+    const struct dr_sprite *sp = &g->sp_boss;
+    int a = g->boss_anim.anim;
+    if (!sp->n_anims || a < 0 || a >= sp->n_anims || !sp->aframes)
+        return 0;
+    return (int8_t)sp->aframes[(sp->anim_first[a] + g->boss_anim.frame) * 5 + 3];
+}
+
+/* i.java:9585-9592 h() */
+static int boss_top_tile(const struct dr_game *g)
+{
+    return (boss_wy(g) - 40 - boss_oy(g)) / 24;
+}
+
 static void snap_camera(struct dr_game *g)
 {
     int max_x = g->width * DR_TILE_PX - DR_FB_W;
@@ -425,6 +490,7 @@ void dr_game_restore_checkpoint(struct dr_game *g)
     g->key_unlock_consumed = 0;
     g->pending_cp = 0;
     g->shake = 0;
+    boss_reset(g);
     dr_anim_set(&g->player_anim, 1);
     snap_camera(g);
     if (g->cur_world == 0 && g->cur_room == 13) {
@@ -717,6 +783,7 @@ int dr_game_load_room(struct dr_game *g, int world, int room_idx)
         }
     }
 
+    boss_reset(g);
     dr_anim_init(&g->player_anim, &g->sp_player, 0, 0, NULL);
     dr_anim_set(&g->player_anim, 1); /* idle right */
     if (g->sp_trap_jet.n_anims > 0) {
@@ -817,6 +884,8 @@ int dr_game_init(struct dr_game *g, const char *packs_dir)
     load_pack_sprite(packs_dir, "gen3.f", 1, &g->sp_compass_item);
     load_pack_sprite(packs_dir, "gen3.f", 3, &g->sp_chest);
     load_pack_sprite(packs_dir, "gen4.f", 1, &g->sp_yeti);
+    load_pack_sprite(packs_dir, "b0.f", 0, &g->sp_boss);
+    load_pack_sprite(packs_dir, "b0.f", 1, &g->sp_boss_extra);
 
     /* Load demo.f cutscene scripts & demoSpr.bin portrait sprites (c.java) */
     snprintf(path, sizeof path, "%s/demo.f", packs_dir);
@@ -929,6 +998,8 @@ void dr_game_free(struct dr_game *g)
     dr_sprite_free(&g->sp_compass_item);
     dr_sprite_free(&g->sp_chest);
     dr_sprite_free(&g->sp_yeti);
+    dr_sprite_free(&g->sp_boss);
+    dr_sprite_free(&g->sp_boss_extra);
     memset(g, 0, sizeof *g);
 }
 
@@ -1206,6 +1277,10 @@ static void collect_item_tile(struct dr_game *g, int x, int y,
     case 42: /* Compass (i.java:12863, bQ(): this.n = true) */
         g->has_compass = 1;
         break;
+    case 51: /* Boss crystals (i.java:12800-12824) */
+    case 52:
+    case 53:
+        break;
     default:
         return;
     }
@@ -1318,6 +1393,13 @@ static int try_move(struct dr_game *g, int dir, uint64_t now_ms)
          * moves the boulder every tile without stopping. */
         int bx = tx + dx;
         int by = ty;
+        if (g->boss_mode == 4) {
+            int bgx = 10 + g->boss_slot * (2 + (g->boss_slot > 0 ? 1 : 0));
+            if ((bx == bgx || bx == bgx + 1) && by >= boss_top_tile(g)) {
+                g->pushing = 1;
+                return 0;
+            }
+        }
         if (dy != 0 || !cell_free_for_rock(g, bx, by) ||
             (ty + 1 < g->height && cell_free_for_rock(g, tx, ty + 1)))
             return 0;
@@ -2718,6 +2800,255 @@ static void apply_mallet_hit(struct dr_game *g, uint64_t now_ms)
     }
 }
 
+/* --- Angkor Wat boss "The Great Anaconda" (i.java bu() 9623-9822 + helpers) --- */
+
+static void boss_clear_block(struct dr_game *g)
+{
+    if (g->boss_block_x >= 0 && g->boss_block_y >= 0) {
+        g->tiles[g->boss_block_y][g->boss_block_x] = -1;
+        g->tiles[g->boss_block_y][g->boss_block_x + 1] = -1;
+    }
+    g->boss_block_x = -1;
+    g->boss_block_y = -1;
+}
+
+static void boss_set_block(struct dr_game *g, int x, int y)
+{
+    g->tiles[y][x] = 50;
+    g->tiles[y][x + 1] = 50;
+    g->boss_block_x = x;
+    g->boss_block_y = y;
+}
+
+static void boss_shatter(struct dr_game *g, int x, int y, uint64_t now_ms)
+{
+    g->tiles[y][x] = -1;
+    g->flags[y][x] = 0;
+    g->offset[y][x] = 0;
+    g->obj[y][x] = (g->obj[y][x] & 0x0FFFFFFF) | (int32_t)(1u << 28);
+    wake_around(g, x, y);
+    play_sfx(g, SFX_CRUSH, now_ms);
+}
+
+/* i.java:9565 c(x, y) and 9594 d(): shatter boulders overlapping the body */
+static int boss_hit_boulders(struct dr_game *g, int y0, int y1, uint64_t now_ms)
+{
+    int gx = boss_gx(g), x, y, hit = 0;
+    if (y0 < 0) y0 = 0;
+    if (y1 >= g->height) y1 = g->height - 1;
+    for (x = gx; x <= gx + 1; ++x)
+        for (y = y0; y <= y1; ++y)
+            if (g->tiles[y][x] == 0) {
+                boss_shatter(g, x, y, now_ms);
+                hit = 1;
+            }
+    return hit;
+}
+
+/* i.java:9535 bt(): body contact damage */
+static void boss_body_hit(struct dr_game *g, uint64_t now_ms)
+{
+    int gx = boss_gx(g);
+    if ((g->px == gx || g->px == gx + 1) && !g->boss_hit_player) {
+        int wy = boss_wy(g), oy = boss_oy(g);
+        int pdir = g->turning ? 0 : g->move_dir;
+        int ppy = g->py * DR_TILE_PX + DIR_G[pdir + 8] * g->move_off;
+        if (ppy > wy - 40 - oy && ppy < wy + 256 - oy)
+            damage_player(g, 1, now_ms);
+    }
+}
+
+static int boss_next_slot(const struct dr_game *g)
+{
+    int n = g->px - 10;
+    int s = n / 3;
+    if (n == s * 3 + 2)
+        s += (int)((g->frame % 50u) / 25u);
+    if (s < 0) s = 0;
+    if (s > 2) s = 2;
+    return s;
+}
+
+static void boss_open_exit(struct dr_game *g, uint64_t now_ms)
+{
+    int zx, zy;
+    g->puzzle_rem[0] = 0;
+    play_sfx(g, SFX_ROCK_PUSH, now_ms);
+    for (zy = 1; zy < g->height; ++zy) {
+        for (zx = 0; zx < g->width; ++zx) {
+            int32_t zo = g->obj[zy][zx];
+            if ((zo & 0xFF) == 17 && ((zo >> 8) & 0xFF) == 0) {
+                int32_t uo = g->obj[zy - 1][zx];
+                int uk = uo & 0xFF;
+                if (uk == 7 && ((uo >> 12) & 0x0F) == 0) {
+                    g->obj[zy - 1][zx] = (uo & ~0xF000) | 0x1000;
+                    wake_around(g, zx, zy - 1);
+                } else if (uk == 14 || uk == 33) {
+                    g->obj[zy - 1][zx] = uk;
+                }
+            }
+        }
+    }
+    g->puzzle_zone = -1;
+}
+
+static void tick_angkor_boss(struct dr_game *g, uint64_t now_ms)
+{
+    int gx = boss_gx(g), want = -1, want_br = -1, x;
+    int8_t *t2 = g->tiles[2];
+
+    if (g->px >= 0 && g->px < g->width && g->py >= 0 && g->py < g->height &&
+        g->tiles[g->py][g->px] == 50 && g->move_off < 12 && !g->boss_hit_player)
+        damage_player(g, 1, now_ms);
+
+    g->boss_timer++;
+    if (t2[12] == -1) t2[12] = 31;
+    if (t2[15] == -1) t2[15] = 31;
+
+    switch (g->boss_state) {
+    case 0:
+        if (g->px >= 10) {
+            g->boss_state = 6;
+            g->boss_timer = 0;
+        }
+        break;
+    case 6:
+        if (g->boss_timer > 10) {
+            g->boss_state = 1;
+            want = 2;
+            g->boss_timer = 0;
+        }
+        break;
+    case 1:
+        if (g->boss_timer > 40) {
+            g->boss_state = 2;
+            g->boss_timer = 0;
+        } else if (g->boss_timer > 20) {
+            boss_hit_boulders(g, 7, 8, now_ms);
+            boss_set_block(g, gx, 8);
+        }
+        break;
+    case 7:
+        boss_clear_block(g);
+        if (g->boss_timer > 80) {
+            g->boss_state = 8;
+            boss_open_exit(g, now_ms);
+        }
+        if ((g->boss_timer & 111) == 1)
+            play_sfx(g, SFX_SWITCH, now_ms);
+        break;
+    case 3:
+        if (g->boss_timer <= 40)
+            break;
+        if (g->boss_hp > 0) {
+            if (g->boss_prev_state == 10) {
+                g->boss_state = 9;
+                g->boss_timer = 0;
+            } else if (g->boss_prev_state == 2 || g->boss_prev_state == 1) {
+                g->boss_state = 4;
+                g->boss_timer = 0;
+                want = 2;
+            }
+        } else {
+            g->boss_state = 7;
+            g->boss_timer = 0;
+        }
+        break;
+    case 2:
+        if (boss_hit_boulders(g, 7, 8, now_ms)) {
+            g->boss_hp--;
+            boss_clear_block(g);
+            g->boss_prev_state = g->boss_state;
+            g->boss_state = 3;
+            want = 3;
+            play_sfx(g, SFX_CRUSH, now_ms);
+        }
+        if (g->boss_timer > 15 && g->boss_anim.anim != 6)
+            want = 6;
+        if (g->boss_timer > 30) {
+            g->boss_state = 4;
+            g->boss_timer = 0;
+            want = 0;
+            boss_clear_block(g);
+        }
+        break;
+    case 4: {
+        int limit = (g->boss_hp <= 1) ? 5 : 10;
+        if (g->boss_timer >= limit) {
+            g->boss_state = 5;
+            g->boss_timer = 0;
+            want = 4;
+        } else if (g->boss_timer > (limit >> 1) && g->boss_anim.anim != 1) {
+            want = 1;
+        }
+        boss_hit_boulders(g, boss_top_tile(g), 10, now_ms);
+        boss_body_hit(g, now_ms);
+        break;
+    }
+    case 5:
+        if (boss_wy(g) - 40 - boss_oy(g) <= 112) {
+            /* bw(): ceiling shake + drop fresh boulders on the pillars */
+            g->shake = 30;
+            for (x = 12; x <= 15; x += 3)
+                if (g->tiles[5][x] == -1)
+                    g->tiles[2][x] = 0;
+            g->boss_state = 10;
+            boss_set_block(g, gx, 4);
+        }
+        boss_hit_boulders(g, boss_top_tile(g), 10, now_ms);
+        boss_body_hit(g, now_ms);
+        break;
+    case 9:
+        g->boss_timer -= 2;
+        boss_body_hit(g, now_ms);
+        if (boss_wy(g) - 40 - boss_oy(g) >= 280) {
+            g->boss_state = 6;
+            g->boss_timer = 0;
+            g->boss_slot = boss_next_slot(g);
+        }
+        break;
+    case 10:
+        g->boss_timer--;
+        boss_body_hit(g, now_ms);
+        g->boss_sub++;
+        if (g->boss_sub == 28)
+            want = 7;
+        if (g->boss_sub >= 50) {
+            g->boss_sub = 0;
+            g->boss_state = 11;
+            boss_clear_block(g);
+            want = 8;
+            want_br = 2;
+            g->boss_breath_on = 1;
+        }
+        break;
+    case 11:
+        g->boss_timer--;
+        g->boss_sub++;
+        if (g->boss_sub >= 12) {
+            g->boss_sub = 0;
+            g->boss_state = 9;
+            want = 4;
+            g->boss_hit_player = 0;
+            g->boss_breath_on = 0;
+        } else if (!g->boss_hit_player && g->py == 4 &&
+                   g->px >= gx - 3 && g->px <= gx + 4) {
+            damage_player(g, 1, now_ms);
+            g->boss_hit_player = 1;
+        }
+        break;
+    default:
+        break;
+    }
+
+    if (want == -1) dr_anim_update(&g->boss_anim);
+    else dr_anim_set(&g->boss_anim, want);
+    if (g->boss_breath_on) {
+        if (want_br == -1) dr_anim_update(&g->boss_breath_anim);
+        else dr_anim_set(&g->boss_breath_anim, want_br);
+    }
+}
+
 static int pan_camera_toward(struct dr_game *g, int tx, int ty, int speed)
 {
     int max_x = g->width * DR_TILE_PX - DR_FB_W;
@@ -2818,6 +3149,9 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
         return;
     }
 
+    if (g->boss_mode == 4 && !g->exiting && g->puzzle_cam_state == 0)
+        tick_angkor_boss(g, now_ms);
+
     /* 1:1 bE() (i.java:7973-7984, 11617-11659): puzzle riddle camera focus pan,
      * on-camera exit gate slam, and objective banner ("DEFEAT EVERYONE!", etc.) */
     if (g->puzzle_cam_state != 0) {
@@ -2898,6 +3232,14 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
             else if (item == 27) start_cutscene(g, 23);
             else if (item == 40) start_cutscene(g, 24);
             else if (item == 26) start_cutscene(g, 25);
+            else if (item >= 51 && item <= 53) {
+                /* bQ() i.java:12800-12824: boss crystal -> medallion slot */
+                g->medallion_slot = (item == 53) ? 0 : (item == 51 ? 1 : 2);
+                g->boss_gems |= (uint8_t)(1u << g->medallion_slot);
+                play_sfx(g, MUS_CLEAR, now_ms);
+                g->state = DR_STATE_MEDALLION;
+                g->state_timer = 0;
+            }
         } else {
             dr_anim_update(&g->player_anim);
         }
@@ -3973,6 +4315,39 @@ static void render_world(struct dr_game *g)
         }
     }
 
+    /* Pass 1c: Angkor boss body, breath, pit rims (i.java au() 5453-5535) */
+    if (g->boss_mode == 4 && g->sp_boss.n_anims > 0) {
+        int gx = boss_gx(g), n;
+        if (g->boss_state != 0 && g->boss_state != 6 && g->boss_state != 8) {
+            struct dr_anim *ba = &g->boss_anim;
+            ba->x = gx * DR_TILE_PX - cam_x;
+            ba->y = boss_wy(g) - cam_y + DR_VIEW_Y;
+            dr_anim_draw(ba, fb);
+        }
+        if (g->boss_breath_on && g->sp_trap_jet.n_anims > 2) {
+            g->boss_breath_anim.x = (gx + 1) * DR_TILE_PX - cam_x;
+            g->boss_breath_anim.y = 96 - cam_y + DR_VIEW_Y;
+            dr_anim_draw(&g->boss_breath_anim, fb);
+        }
+        if (g->sp_boss_extra.n_frames > 1) {
+            for (n = 0; n < 3; ++n) {
+                int rx = (n * (2 + (n > 0 ? 1 : 0)) + 10) * DR_TILE_PX - cam_x;
+                if (rx >= DR_FB_W || rx <= -48)
+                    continue;
+                dr_sprite_draw_frame(&g->sp_boss_extra, fb, 1, rx,
+                                     216 - cam_y + DR_VIEW_Y, 0);
+            }
+        }
+        if (g->boss_state == 7 && g->sp_crumble.n_anims > 1) {
+            int nf = dr_sprite_anim_frames(&g->sp_crumble, 1);
+            int ex = gx * DR_TILE_PX - cam_x + (int)((g->frame * (uint32_t)g->boss_timer) % 48u);
+            if (nf > 0)
+                dr_sprite_draw_aframe(&g->sp_crumble, fb, 1,
+                                      (int)(g->frame % (uint32_t)nf), ex,
+                                      216 - cam_y + DR_VIEW_Y, 0);
+        }
+    }
+
     /* Pass 2: Player (i.az()) + overhead chest celebration item */
     if (!g->seal_vanish && (g->invuln_ticks == 0 || ((g->frame >> 1) & 1) == 0)) {
         int dir = g->turning ? 0 : g->move_dir;
@@ -4028,6 +4403,14 @@ static void render_world(struct dr_game *g)
                 if (g->sp_compass_item.n_modules > 0)
                     dr_sprite_draw_module(&g->sp_compass_item, fb, 0, ix, iy, 0);
                 break;
+            case 51:
+            case 52:
+            case 53: {
+                const struct dr_sprite *cs =
+                    &g->sp_world_gem[2 - ((g->pickup_tile == 53) ? 0 : (g->pickup_tile == 51 ? 1 : 2))];
+                dr_sprite_draw_frame(cs, fb, 0, ix - 2, iy, 0);
+                break;
+            }
             default:
                 break;
             }
@@ -4094,6 +4477,16 @@ static void render_world(struct dr_game *g)
 
     /* Pass 5: Top & bottom HUD */
     render_hud(g);
+
+    /* Boss HP bar (i.java at()/a(Graphics,3) 5435-5451) */
+    if (g->boss_mode == 4 && g->boss_state != 0 && g->boss_state != 8 &&
+        g->boss_hp > 0) {
+        int bw = 3 * 14 + 2, bx = (240 - bw) >> 1, j;
+        dr_fb_reset_clip(fb);
+        dr_fb_fill_rect(fb, bx, DR_VIEW_Y + 5, bw, 12, 0x000000u);
+        for (j = 0; j < g->boss_hp; ++j)
+            dr_fb_fill_rect(fb, bx + 2 + j * 14, DR_VIEW_Y + 7, 12, 8, 0x3BB78Fu);
+    }
 
     /* Pass 5b: Puzzle objective banner (i.java:4522-4525: "DEFEAT EVERYONE!", etc.) */
     if (g->dialogue_id < 0 && g->puzzle_msg_id >= 0 && g->puzzle_msg_ticks > 0) {

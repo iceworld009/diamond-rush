@@ -42,7 +42,8 @@ A portable, zero-Java **C99 + SDL3 + FluidSynth** engine that runs the original 
 ### Roadmap / Still To Do
 
 - [ ] Bavaria (`w1.bin`) & Tibet (`w2.bin`) world-specific mechanics (ice sliding, icicles, rolling snowballs, knights, monkeys, yetis, torches, minecarts/elevators)
-- [ ] Boss encounters (Angkor, Bavaria, Tibet)
+- [x] Angkor Wat boss (The Great Anaconda)
+- [ ] Bavaria & Tibet bosses
 - [ ] Persistent save data (unlocked stages, per-stage red diamonds, secret stage unlocks)
 - [ ] WebAssembly browser build sharing the portable C99 core
 

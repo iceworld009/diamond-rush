@@ -382,6 +382,53 @@ int main(int argc, char **argv)
     assert((((g->obj[28][11] >> 12) & 0x0F) != 0));
     assert((((g->obj[32][18] >> 12) & 0x0F) != 0));
 
+    /* Angkor Wat boss "The Great Anaconda" (w0.bin room 8) end-to-end */
+    assert(dr_game_load_room(g, 0, 8));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    assert(g->boss_mode == 4 && g->boss_hp == 3 && g->boss_state == 0);
+    assert(g->puzzle_str[0] == 93);
+    g->hp = 99;
+    g->px = 9; g->py = 5; g->facing_dir = 2; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 110, 0);
+    assert(g->puzzle_zone == 0);
+    assert((((g->obj[5][18] >> 12) & 0x0F) == 0)); /* exit gate slammed */
+    assert(g->puzzle_msg_id == 93);
+    g->px = 14; g->py = 5; g->move_off = 0; g->move_dir = 0;
+    {
+        int k, hits = 0;
+        for (k = 0; k < 3 && g->boss_hp > 0; ++k) {
+            int guard;
+            for (guard = 0; guard < 800 && g->boss_state != 2; ++guard) {
+                g->px = 4; g->py = 5; g->move_off = 0; g->move_dir = 0;
+                if (g->boss_state == 0) g->px = 10 + 4;
+                tick_n(g, 1, 0);
+            }
+            assert(g->boss_state == 2);
+            {
+                int bx = 10 + g->boss_slot * (g->boss_slot > 0 ? 3 : 2);
+                g->tiles[7][bx] = 0; g->flags[7][bx] = 0; g->offset[7][bx] = 0;
+            }
+            tick_n(g, 1, 0);
+            hits++;
+            assert(g->boss_hp == 3 - hits);
+            assert(g->boss_state == 3);
+        }
+        assert(g->boss_hp == 0);
+        assert((((g->obj[5][18] >> 12) & 0x0F) == 0)); /* still closed during death */
+        tick_n(g, 150, 0);
+        assert(g->boss_state == 8);
+        assert(g->puzzle_rem[0] == 0);
+        assert((((g->obj[5][18] >> 12) & 0x0F) != 0)); /* exit gate opened */
+    }
+    /* Silver chest (27,6): Fire Crystal -> medallion slot 0 */
+    assert(g->tiles[6][27] == 53);
+    g->px = 27; g->py = 6; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 150, 0);
+    assert(g->state == DR_STATE_MEDALLION);
+    assert(g->medallion_slot == 0);
+    assert(g->boss_gems & 1);
+
     dr_game_free(g);
     free(g);
     printf("Game tests passed (intro/checkpoint/pause + all %d rooms across 3 worlds)\n",

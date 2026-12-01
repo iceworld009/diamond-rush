@@ -4,8 +4,8 @@
 
 **Done (src/game.c, audio.c/h):** medallion gem centering/flight, 2D world-select + stage-map nav (no wraparound), upward gem pickup, foreground vines (obj>=80), MIDI end_tick audio release + chest SFX preemption, key unlock anim left/right, riddle camera pan + objective banner, diagonal wake on blocker removal.
 
-**Not done:** Angkor boss (w0.bin room 8). Fields are in game.h (boss_*), kill_enemy_at already guards boss_mode==4. Still to write: load b0.f[0..1] (sp_boss, sp_boss_extra), init at room load, tick_angkor_boss (i.java bu() 9623-9822, bt/bv/bw/d/c/g/h/i helpers 9535-9842), boulder-push block (i.java:10533), tile 50 damage (11840), tile 51-53 crystal -> DR_STATE_MEDALLION (12800), rendering (au 5453, at 5422, HP bar 5440). Boss anims: b0[0] has 9 anims; state-5 vertical offset I resets to 0. Boulders at (12,5),(15,5); burrows x=10,13,16 at y=9; exit gate (18,5); chest (27,6).
-**Also TODO:** regression tests for new fixes, screenshot check, README update.
+**Angkor boss (done, commit after 35b4791):** `tick_angkor_boss()` in src/game.c ports i.java bu(); render in render_world Pass 1c + HP bar; tile 51-53 crystal -> DR_STATE_MEDALLION; boulder-push block in try_move. Covered by an end-to-end test in tests/game.c (arena -> 3 hits -> exit gate opens -> chest -> medallion). Screenshot: docs/screenshots/angkor_boss.png.
+**Caveats:** state-5 rise timing follows the decompile literally (instant hover); boss tick is not paused during cutscenes beyond the existing early returns. **Still TODO:** dedicated regression tests for the 8 earlier fixes, visual check of medallion/key screenshots.
 
 # Diamond Rush: 1:1 C99 Port Handoff
 
