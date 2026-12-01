@@ -122,7 +122,7 @@ static int parse_midi(struct dr_midi_track *tr, const uint8_t *data, size_t size
             uint8_t cmd = status & 0xF0u;
             uint8_t d1 = pos < trk_end ? data[pos++] : 0;
             uint8_t d2 = (cmd != 0xC0u && cmd != 0xD0u && pos < trk_end) ? data[pos++] : 0;
-            if (cmd == 0x80u || cmd == 0x90u || cmd == 0xB0u || cmd == 0xC0u) {
+            if (cmd == 0x80u || cmd == 0x90u || cmd == 0xB0u || cmd == 0xC0u || cmd == 0xE0u) {
                 struct dr_midi_event ev = {0};
                 ev.tick = tick;
                 ev.status = status;
@@ -137,6 +137,7 @@ static int parse_midi(struct dr_midi_track *tr, const uint8_t *data, size_t size
             }
         }
     }
+    tr->end_tick = tick > 0 ? tick : 1u;
     return 1;
 }
 
@@ -316,63 +317,75 @@ static void note_off(struct dr_audio *au, uint8_t ch, uint8_t note)
 void dr_audio_render(struct dr_audio *au, int16_t *out, size_t frames)
 {
     size_t f;
-    if (!au->enabled || au->current_id < 0 || !au->tracks[au->current_id].events) {
+    if (!au->enabled) {
         memset(out, 0, frames * sizeof(int16_t));
         return;
     }
 #ifdef DR_USE_FLUIDSYNTH
     if (au->fs_synth) {
         fluid_synth_t *sy = (fluid_synth_t *)au->fs_synth;
-        const struct dr_midi_track *tr = &au->tracks[au->current_id];
         size_t pos = 0;
+        if (au->current_id < 0 && fluid_synth_get_active_voice_count(sy) == 0) {
+            memset(out, 0, frames * sizeof(int16_t));
+            return;
+        }
         while (pos < frames) {
             size_t chunk = frames - pos;
             int16_t lbuf[64], rbuf[64];
             size_t k;
-            double ticks_per_sample = ((double)tr->ppqn * 1000000.0) /
-                                      (au->tempo_us * (double)DR_AUDIO_RATE);
             if (chunk > 64) chunk = 64;
 
-            while (au->ev_index < tr->count &&
-                   (double)tr->events[au->ev_index].tick <= au->cur_tick) {
-                const struct dr_midi_event *ev = &tr->events[au->ev_index++];
-                uint8_t cmd = ev->status & 0xF0u;
-                uint8_t ch = ev->status & 0x0Fu;
-                if (ev->status == 0xFFu && ev->tempo_us > 0) {
-                    au->tempo_us = (double)ev->tempo_us;
-                } else if (cmd == 0x90u && ev->d2 > 0) {
-                    fluid_synth_noteon(sy, ch, ev->d1, ev->d2);
-                } else if (cmd == 0x80u || (cmd == 0x90u && ev->d2 == 0)) {
-                    fluid_synth_noteoff(sy, ch, ev->d1);
-                } else if (cmd == 0xC0u) {
-                    fluid_synth_program_change(sy, ch, ev->d1);
-                } else if (cmd == 0xB0u) {
-                    fluid_synth_cc(sy, ch, ev->d1, ev->d2);
-                } else if (cmd == 0xE0u) {
-                    fluid_synth_pitch_bend(sy, ch, ((int)ev->d2 << 7) | (int)ev->d1);
+            if (au->current_id >= 0 && au->tracks[au->current_id].events) {
+                const struct dr_midi_track *tr = &au->tracks[au->current_id];
+                double ticks_per_sample = ((double)tr->ppqn * 1000000.0) /
+                                          (au->tempo_us * (double)DR_AUDIO_RATE);
+
+                while (au->ev_index < tr->count &&
+                       (double)tr->events[au->ev_index].tick <= au->cur_tick) {
+                    const struct dr_midi_event *ev = &tr->events[au->ev_index++];
+                    uint8_t cmd = ev->status & 0xF0u;
+                    uint8_t ch = ev->status & 0x0Fu;
+                    if (ev->status == 0xFFu && ev->tempo_us > 0) {
+                        au->tempo_us = (double)ev->tempo_us;
+                    } else if (cmd == 0x90u && ev->d2 > 0) {
+                        fluid_synth_noteon(sy, ch, ev->d1, ev->d2);
+                    } else if (cmd == 0x80u || (cmd == 0x90u && ev->d2 == 0)) {
+                        fluid_synth_noteoff(sy, ch, ev->d1);
+                    } else if (cmd == 0xC0u) {
+                        fluid_synth_program_change(sy, ch, ev->d1);
+                    } else if (cmd == 0xB0u) {
+                        fluid_synth_cc(sy, ch, ev->d1, ev->d2);
+                    } else if (cmd == 0xE0u) {
+                        fluid_synth_pitch_bend(sy, ch, ((int)ev->d2 << 7) | (int)ev->d1);
+                    }
+                }
+                au->cur_tick += ticks_per_sample * (double)chunk;
+
+                /* Match h.java playerUpdate(END_OF_MEDIA) at exact MIDI end_tick so
+                 * SoundFont release/reverb tails never block subsequent SFX! */
+                if (au->ev_index >= tr->count && au->cur_tick >= (double)tr->end_tick) {
+                    if (au->current_id == 19) {
+                        au->ev_index = 0;
+                        au->cur_tick = 0.0;
+                    } else {
+                        au->current_id = -1;
+                        au->current_prio = 0;
+                    }
                 }
             }
-            au->cur_tick += ticks_per_sample * (double)chunk;
+
             fluid_synth_write_s16(sy, (int)chunk, lbuf, 0, 1, rbuf, 0, 1);
             for (k = 0; k < chunk; ++k)
                 out[pos + k] = (int16_t)(((int)lbuf[k] + (int)rbuf[k]) >> 1);
             pos += chunk;
-
-            if (au->ev_index >= tr->count && fluid_synth_get_active_voice_count(sy) == 0) {
-                if (au->current_id == 19) { /* only the menu theme repeats; h.java stops on endOfMedia */
-                    au->ev_index = 0;
-                    au->cur_tick = 0.0;
-                } else {
-                    dr_audio_stop(au);
-                    if (pos < frames)
-                        memset(out + pos, 0, (frames - pos) * sizeof(int16_t));
-                    return;
-                }
-            }
         }
         return;
     }
 #endif
+    if (au->current_id < 0 || !au->tracks[au->current_id].events) {
+        memset(out, 0, frames * sizeof(int16_t));
+        return;
+    }
     for (f = 0; f < frames; ++f) {
         const struct dr_midi_track *tr = &au->tracks[au->current_id];
         double ticks_per_sample = ((double)tr->ppqn * 1000000.0) /
@@ -433,7 +446,8 @@ void dr_audio_render(struct dr_audio *au, int16_t *out, size_t frames)
             mix += sample * amp * 0.22;
         }
 
-        if (au->ev_index >= tr->count && !any_voice) {
+        if (au->ev_index >= tr->count &&
+            (au->cur_tick >= (double)tr->end_tick || !any_voice)) {
             if (au->current_id == 19) { /* only the menu theme repeats; h.java stops on endOfMedia */
                 /* Loop background music tracks */
                 au->ev_index = 0;

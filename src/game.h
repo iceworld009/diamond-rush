@@ -159,6 +159,8 @@ struct dr_game {
     struct dr_sprite sp_compass_item;/* gen3.f[1] (a[29][0] overhead compass) */
     struct dr_sprite sp_chest;       /* gen3.f[3] (a[22], obj 33) */
     struct dr_sprite sp_yeti;        /* gen4.f[1] (a[38], Tibet tile 49) */
+    struct dr_sprite sp_boss;        /* b0.f[0] (a[5], Angkor Great Anaconda boss) */
+    struct dr_sprite sp_boss_extra;  /* b0.f[1] (a[40], Angkor boss pit/hole overlay) */
 
     /* Active room grid (1:1 with i.java) */
     int width, height;               /* av, aw */
@@ -221,6 +223,32 @@ struct dr_game {
     int mallet_hit_done;             /* aS & 0x2000: hit applied this swing */
     int puzzle_zone;                 /* cm: active obj 26 puzzle zone (-1=none) */
     int8_t puzzle_rem[32];           /* m[]: remaining enemies in obj 17 zone */
+    uint8_t puzzle_str[32];          /* l[]: lang.f string id per obj 17 zone */
+    int puzzle_cam_state;            /* cl: 0=idle, 1..4=bE() puzzle focus pan */
+    int puzzle_cam_timer;            /* dn: countdown in bE() states 2 & 4 */
+    int puzzle_cam_speed;            /* ck: pan speed (8 px/tick out, 5 px/tick back) */
+    int puzzle_focus_x, puzzle_focus_y; /* dl, dm: target gate/chest tile */
+    int puzzle_pan_x, puzzle_pan_y;  /* ci, cj: target camera pixel coords */
+    int puzzle_msg_id;               /* active objective banner lang idx (-1=none) */
+    int puzzle_msg_ticks;            /* dk: objective banner remaining ticks (80..0) */
+    int medallion_slot;              /* s: slot 0..2 flying into medallion (-1=intro) */
+    int med_x, med_y, med_flash, med_fx; /* t, u, x, z in i.c(int) medallion anim */
+    uint8_t boss_gems;               /* i[2]: bitmask of boss crystals collected */
+
+    /* Angkor Wat Boss ("The Great Anaconda", w0.bin Room 8, i==4) */
+    int boss_mode;                   /* i: 4 = Angkor Anaconda boss active */
+    int boss_state;                  /* ad: 0..11 state machine */
+    int boss_prev_state;             /* H: state when hit */
+    int boss_timer;                  /* ae: state tick / vertical rise counter */
+    int boss_sub;                    /* A: sub-timer in states 10 & 11 */
+    int boss_hp;                     /* af: 3..0 HP */
+    int boss_slot;                   /* ag: burrow index 0..2 -> x = 10, 13, 16 */
+    int boss_breath_on;              /* i (boolean): venom/flame breath active */
+    int boss_hit_player;             /* h (boolean): breath already hit this lunge */
+    int boss_skip_tick;              /* Y (boolean): half-speed toggle in state 5 */
+    int boss_block_x, boss_block_y;  /* B, C: temporary tile 50 body hitbox */
+    struct dr_anim boss_anim;        /* a[5]: b0.f[0] boss sprite instance */
+    struct dr_anim boss_breath_anim; /* a[4]: gen1.f[0] breath sprite instance */
     int has_compass;                 /* i.n (enabled by tile 42 Compass chest) */
     int compass_dir;                 /* i.ac (0..15 needle direction) */
     int cp_coords[16][2];            /* i.k[id*2..+1] */

@@ -212,7 +212,7 @@ int main(int argc, char **argv)
     assert(((g->obj[14][20] >> 12) & 0x0F) == 3);
     assert(((g->obj[14][13] >> 12) & 0x0F) == 3);
     g->px = 19; g->py = 14; g->facing_dir = 4; g->move_off = 0; g->move_dir = 0;
-    tick_n(g, 1, 0);
+    tick_n(g, 110, 0);
     assert(g->puzzle_zone == 0);
     assert(((g->obj[14][20] >> 12) & 0x0F) == 0);
     assert(((g->obj[14][13] >> 12) & 0x0F) == 0);
@@ -364,7 +364,7 @@ int main(int argc, char **argv)
     g->intro_steps = 0;
     assert(g->puzzle_rem[0] == 1);
     g->px = 12; g->py = 28; g->facing_dir = 2; g->move_off = 0; g->move_dir = 0;
-    tick_n(g, 2, 0);
+    tick_n(g, 110, 0);
     assert(g->puzzle_zone == 0);
     assert((((g->obj[28][11] >> 12) & 0x0F) == 0)); /* entrance gate slammed */
     assert((((g->obj[32][18] >> 12) & 0x0F) == 0)); /* exit gate closed */

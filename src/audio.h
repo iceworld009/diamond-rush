@@ -16,6 +16,7 @@ struct dr_midi_event {
 
 struct dr_midi_track {
     uint16_t ppqn;
+    uint32_t end_tick;
     struct dr_midi_event *events;
     size_t count;
 };

@@ -405,6 +405,10 @@ void dr_game_restore_checkpoint(struct dr_game *g)
     g->mallet_hit_done = 0;
     g->puzzle_zone = g->cp_puzzle_zone;
     memcpy(g->puzzle_rem, g->cp_puzzle_rem, sizeof g->puzzle_rem);
+    g->puzzle_cam_state = 0;
+    g->puzzle_cam_timer = 0;
+    g->puzzle_msg_id = -1;
+    g->puzzle_msg_ticks = 0;
     g->move_off = 0;
     g->move_dir = 0;
     g->facing_dir = 2;
@@ -504,6 +508,16 @@ int dr_game_load_room(struct dr_game *g, int world, int room_idx)
     }
     g->puzzle_zone = -1;
     memset(g->puzzle_rem, 0, sizeof g->puzzle_rem);
+    memset(g->puzzle_str, 59, sizeof g->puzzle_str);
+    g->puzzle_cam_state = 0;
+    g->puzzle_cam_timer = 0;
+    g->puzzle_cam_speed = 8;
+    g->puzzle_focus_x = -1;
+    g->puzzle_focus_y = -1;
+    g->puzzle_pan_x = 0;
+    g->puzzle_pan_y = 0;
+    g->puzzle_msg_id = -1;
+    g->puzzle_msg_ticks = 0;
     g->pickup_tile = -1;
     g->pickup_count = 0;
     g->chest_sfx_played = 0;
@@ -649,8 +663,21 @@ int dr_game_load_room(struct dr_game *g, int world, int room_idx)
                 int8_t up_t = g->tiles[y - 1][x];
                 if (up_t == 19 || up_t == 36 || up_t == 43 ||
                     up_t == 45 || up_t == 46 || up_t == 49) {
-                    if (fl < 32)
+                    if (fl < 32) {
                         g->puzzle_rem[fl]++;
+                        if (up_t == 36) {
+                            if (g->puzzle_str[fl] == 59)
+                                g->puzzle_str[fl] = 58; /* "LIGHT THE TORCH!" */
+                        } else if (world == 0 && room_idx == 8) {
+                            g->puzzle_str[fl] = 93; /* "Defeat the Great Anaconda!" */
+                        } else if (world == 1 && room_idx == 9) {
+                            g->puzzle_str[fl] = 94; /* "Defeat the Evil Teutonic Knight!" */
+                        } else if (world == 2 && room_idx == 10) {
+                            g->puzzle_str[fl] = 95; /* "Defeat the Yeti!" */
+                        } else {
+                            g->puzzle_str[fl] = 57; /* "DEFEAT EVERYONE!" */
+                        }
+                    }
                     g->obj[y][x] = -1;
                 }
             }
@@ -938,7 +965,11 @@ static void kill_enemy_at(struct dr_game *g, int x, int y, uint64_t now_ms)
     g->flags[y][x] = 0;
     g->offset[y][x] = 0;
     g->obj[y][x] = (g->obj[y][x] & 0x0FFFFFFF) | (int32_t)(1u << 28);
+    wake_around(g, x, y);
     play_sfx(g, SFX_CRUSH, now_ms);
+
+    if (g->boss_mode == 4 && g->boss_hp > 0)
+        return;
 
     if (g->puzzle_zone >= 0 && g->puzzle_zone < 32 &&
         g->puzzle_rem[g->puzzle_zone] > 0) {
@@ -957,6 +988,7 @@ static void kill_enemy_at(struct dr_game *g, int x, int y, uint64_t now_ms)
                         int uk = uo & 0xFF;
                         if (uk == 7 && ((uo >> 12) & 0x0F) == 0) {
                             g->obj[zy - 1][zx] = (uo & ~0xF000) | 0x1000;
+                            wake_around(g, zx, zy - 1);
                         } else if (uk == 14 || uk == 33) {
                             g->obj[zy - 1][zx] = uk; /* unlock reward chest */
                         }
@@ -1034,10 +1066,21 @@ static void update_gates(struct dr_game *g, uint64_t now_ms)
                 int state = (o >> 12) & 0x0F;
                 if (req > 0) {
                     if (pressed_cnt[id] >= req && state == 0) {
-                        /* r(id) -> open gate (state 1 -> 2 -> 3) with SFX_ROCK_PUSH (8) */
+                        /* r(id) -> open gate (state 1 -> 2 -> 3) with SFX_ROCK_PUSH (8),
+                         * and spin inserted keys (0x20000) on matching keyholes (8643-8646) */
+                        int lx, ly;
                         state = 1;
                         g->obj[y][x] = (o & ~0xF000) | (state << 12);
+                        wake_around(g, x, y);
                         play_sfx(g, SFX_ROCK_PUSH, now_ms);
+                        for (ly = 0; ly < g->height; ++ly) {
+                            for (lx = 0; lx < g->width; ++lx) {
+                                int32_t lo = g->obj[ly][lx];
+                                int lk = lo & 0xFF;
+                                if ((lk == 8 || lk == 9) && ((lo >> 8) & 0xFF) == id)
+                                    g->obj[ly][lx] = lo | 0x20000;
+                            }
+                        }
                     } else if (pressed_cnt[id] < req && has_button[id] && state != 0) {
                         /* s(id) -> j(x, y): floor-button released -> slam gate shut (14) */
                         slam_gate(g, x, y, now_ms);
@@ -1048,6 +1091,18 @@ static void update_gates(struct dr_game *g, uint64_t now_ms)
                 state = (g->obj[y][x] >> 12) & 0x0F;
                 if (state > 0 && state < 3 && (g->frame % 3u) == 0) {
                     g->obj[y][x] = (g->obj[y][x] & ~0xF000) | ((state + 1) << 12);
+                    wake_around(g, x, y);
+                    if (state == 2) {
+                        int lx, ly;
+                        for (ly = 0; ly < g->height; ++ly) {
+                            for (lx = 0; lx < g->width; ++lx) {
+                                int32_t lo = g->obj[ly][lx];
+                                int lk = lo & 0xFF;
+                                if ((lk == 8 || lk == 9) && ((lo >> 8) & 0xFF) == id)
+                                    g->obj[ly][lx] = lo & ~0x20000;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1217,7 +1272,6 @@ static int try_start_key_unlock(struct dr_game *g)
         g->move_dir = 0;
         g->turning = 0;
         g->pushing = 0;
-        g->move_off = 0;
         g->facing_dir = (side > 0) ? 2 : 4;
         g->key_unlock_anim = (side > 0) ? 18 : 17;
         g->key_unlock_x = lx;
@@ -1308,6 +1362,7 @@ static int try_move(struct dr_game *g, int dir, uint64_t now_ms)
     }
 
     wake_around(g, g->px, g->py);
+    wake_around(g, tx, ty);
     g->px = tx;
     g->py = ty;
     g->move_off = 18;
@@ -1359,6 +1414,33 @@ static void tick_physics(struct dr_game *g, uint64_t now_ms)
 
             fl = g->flags[y][x];
             dir = fl & 7;
+
+            /* 1:1 i.java:14188-14191 (i.a(...) + r(x,y)):
+             * Sub-tile 24x24 bounding-box pickup for diamonds (tile 1) so walking
+             * UP into a resting/falling gem collects it instead of crossing paths! */
+            if (t == 1 && !g->exiting && g->dead_ticks <= 0) {
+                int pdir = g->turning ? 0 : g->move_dir;
+                int rdir = (fl & 512) ? 0 : dir;
+                int roff = (fl & 512) ? 0 : g->offset[y][x];
+                int rx = x * DR_TILE_PX + DIR_G[rdir] * roff;
+                int ry = y * DR_TILE_PX + DIR_G[rdir + 8] * roff;
+                int ppx = g->px * DR_TILE_PX + DIR_G[pdir] * g->move_off;
+                int ppy = g->py * DR_TILE_PX + DIR_G[pdir + 8] * g->move_off;
+                int adx = rx - ppx;
+                int ady = ry - ppy;
+                if (adx < 0) adx = -adx;
+                if (ady < 0) ady = -ady;
+                if (adx < DR_TILE_PX && ady < DR_TILE_PX) {
+                    g->tiles[y][x] = -1;
+                    g->flags[y][x] = 0;
+                    g->offset[y][x] = 0;
+                    g->gems++;
+                    unlock_diamond_door(g, 1);
+                    spawn_fx(g, x * DR_TILE_PX, y * DR_TILE_PX, 3);
+                    wake_around(g, x, y);
+                    continue;
+                }
+            }
 
             /* 1:1 i.java:14365-14419: tipping off a rounded ledge (bit 9 = 512) */
             if (fl & 512) {
@@ -1440,7 +1522,8 @@ static void tick_physics(struct dr_game *g, uint64_t now_ms)
                     g->offset[y + 1][x] = 1;
                     g->wake[y + 1][x] = 24;
                 }
-                if (cell_free_for_rock(g, x, y + 1) && !player_below) {
+                if (cell_free_for_rock(g, x, y + 1) && !player_below &&
+                    !(g->px == x && g->py == y)) {
                     int fall_cnt = ((fl >> 17) & 0x1F) + 1;
                     g->tiles[y + 1][x] = t;
                     g->tiles[y][x] = -1;
@@ -1462,6 +1545,7 @@ static void tick_physics(struct dr_game *g, uint64_t now_ms)
                         g->gems++;
                         unlock_diamond_door(g, 1);
                         spawn_fx(g, x * DR_TILE_PX, y * DR_TILE_PX, 3);
+                        wake_around(g, x, y);
                     } else {
                         /* Boulder crushes player */
                         damage_player(g, 2, now_ms);
@@ -1503,9 +1587,10 @@ static void tick_physics(struct dr_game *g, uint64_t now_ms)
                 continue;
             }
 
-            /* Roll off rounded objects (1:1 i.java:14273-14293: start tipping bit 512) */
-            if (g->wake[y][x] > 0 && is_rounded(g, x, y + 1) &&
-                g->offset[y + 1][x] <= 0) {
+            /* Roll off rounded objects (1:1 i.java:14273-14293: start tipping bit 512).
+             * Checked unconditionally inside the active +-8 tile viewport so any gem/boulder
+             * whose diagonal blocker disappears always rolls immediately! */
+            if (is_rounded(g, x, y + 1) && g->offset[y + 1][x] <= 0) {
                 int side;
                 for (side = -1; side <= 1; side += 2) {
                     int nx = x + side;
@@ -1558,6 +1643,10 @@ static void tick_chests(struct dr_game *g, uint64_t now_ms)
                     g->turning = 0;
                     if (anim < g->sp_player.n_anims)
                         dr_anim_set(&g->player_anim, anim);
+                    /* Allow consecutive chests to play their opening sound even if the
+                     * previous chest's priority-30 reward fanfare (id 4) is still tailing */
+                    if (g->has_audio && g->audio.current_id == SFX_CHEST_REWARD)
+                        dr_audio_stop(&g->audio);
                     play_sfx(g, SFX_CHEST_OPEN, now_ms);
                     collect_item_tile(g, x, y, 1, now_ms);
                 }
@@ -1764,6 +1853,7 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                         g->tiles[y][x] = -1;
                         g->flags[y][x] = 0;
                         g->offset[y][x] = 0;
+                        wake_around(g, x, y);
                     } else if (((g->frame >> 1) & 1u) == 0) {
                         g->flags[y][x] = fl + 256;
                     }
@@ -2053,6 +2143,7 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                         g->flags[ny][nx] = fl;
                         g->offset[ny][nx] = (int8_t)step_off;
                         moved_this_tick[ny][nx] = 1;
+                        wake_around(g, x, y);
                         ex = nx * DR_TILE_PX + DIR_G[dir] * step_off;
                         ey = ny * DR_TILE_PX + DIR_G[dir + 8] * step_off;
                         dx = ex - ppx; if (dx < 0) dx = -dx;
@@ -2254,6 +2345,7 @@ static void finish_cutscene(struct dr_game *g, uint64_t now_ms)
     if (g->cur_world == 0 && g->cur_room == 13 &&
         (done_id == 28 || ((g->px == 60 || g->px == 61) && g->py == 3))) {
         play_sfx(g, MUS_CLEAR, now_ms);
+        g->medallion_slot = -1;
         g->state = DR_STATE_MEDALLION;
         g->state_timer = 0;
     }
@@ -2626,12 +2718,48 @@ static void apply_mallet_hit(struct dr_game *g, uint64_t now_ms)
     }
 }
 
+static int pan_camera_toward(struct dr_game *g, int tx, int ty, int speed)
+{
+    int max_x = g->width * DR_TILE_PX - DR_FB_W;
+    int max_y = g->height * DR_TILE_PX - DR_VIEW_H;
+    if (max_x < 0) max_x = 0;
+    if (max_y < 0) max_y = 0;
+    if (tx < 0) tx = 0;
+    if (tx > max_x) tx = max_x;
+    if (ty < 0) ty = 0;
+    if (ty > max_y) ty = max_y;
+
+    if (g->cam_x < tx) {
+        g->cam_x += speed;
+        if (g->cam_x > tx) g->cam_x = tx;
+    } else if (g->cam_x > tx) {
+        g->cam_x -= speed;
+        if (g->cam_x < tx) g->cam_x = tx;
+    }
+    if (g->cam_y < ty) {
+        g->cam_y += speed;
+        if (g->cam_y > ty) g->cam_y = ty;
+    } else if (g->cam_y > ty) {
+        g->cam_y -= speed;
+        if (g->cam_y < ty) g->cam_y = ty;
+    }
+    g->cam_tx = g->cam_x;
+    g->cam_ty = g->cam_y;
+    return g->cam_x == tx && g->cam_y == ty;
+}
+
 static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
 {
     int i;
 
     if (g->shake > 0)
         g->shake--;
+
+    if (g->puzzle_msg_ticks > 0) {
+        g->puzzle_msg_ticks--;
+        if (g->puzzle_msg_ticks == 0)
+            g->puzzle_msg_id = -1;
+    }
 
     if (g->dialogue_id >= 0) {
         /* Update particle FX during cutscenes too (e.g. Room 13 seal vanish!) */
@@ -2690,6 +2818,61 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
         return;
     }
 
+    /* 1:1 bE() (i.java:7973-7984, 11617-11659): puzzle riddle camera focus pan,
+     * on-camera exit gate slam, and objective banner ("DEFEAT EVERYONE!", etc.) */
+    if (g->puzzle_cam_state != 0) {
+        if (g->move_off > 0) {
+            g->move_off -= 6;
+            if (g->move_off < 0) g->move_off = 0;
+        }
+        switch (g->puzzle_cam_state) {
+        case 1:
+            if (pan_camera_toward(g, g->puzzle_pan_x, g->puzzle_pan_y, 8)) {
+                g->puzzle_cam_state = 2;
+                g->puzzle_cam_timer = 40;
+            }
+            break;
+        case 2:
+            g->puzzle_cam_timer--;
+            if (g->puzzle_cam_timer == 30 &&
+                g->puzzle_focus_x >= 0 && g->puzzle_focus_y >= 0 &&
+                (g->obj[g->puzzle_focus_y][g->puzzle_focus_x] & 0xFF) == 7) {
+                slam_gate(g, g->puzzle_focus_x, g->puzzle_focus_y, now_ms);
+            }
+            if (g->puzzle_cam_timer <= 0) {
+                g->puzzle_cam_state = 3;
+                g->puzzle_pan_x = g->px * DR_TILE_PX - 108;
+                g->puzzle_pan_y = g->py * DR_TILE_PX - 108;
+                if (g->puzzle_zone >= 0 && g->puzzle_zone < 32) {
+                    g->puzzle_msg_id = g->puzzle_str[g->puzzle_zone];
+                    g->puzzle_msg_ticks = 80;
+                }
+            }
+            break;
+        case 3:
+            if (pan_camera_toward(g, g->puzzle_pan_x, g->puzzle_pan_y, 5)) {
+                g->puzzle_cam_state = 4;
+                g->puzzle_cam_timer = 20;
+            }
+            break;
+        case 4:
+            g->puzzle_cam_timer--;
+            if (g->puzzle_cam_timer <= 0) {
+                g->puzzle_cam_state = 0;
+                g->cam_freeze = 1;
+            }
+            break;
+        default:
+            g->puzzle_cam_state = 0;
+            break;
+        }
+        tick_chests(g, now_ms);
+        tick_physics(g, now_ms);
+        update_gates(g, now_ms);
+        update_compass(g);
+        return;
+    }
+
     /* Chest celebration freeze (i.java:8006: anim 40 or 48, 8795: C(4) fanfare) */
     if (g->player_anim.anim == 40 || g->player_anim.anim == 48) {
         int sfx_f = (g->player_anim.anim == 40) ? 12 : 6;
@@ -2740,10 +2923,16 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
      *    per tile: 18 -> 12 -> 6 -> 0).
      * 4. Walk animation (`4..7`) is NOT reset to idle on `move_off == 0`; it
      *    only switches to idle (`0..3`) when `move_dir == 0` (stopped). */
-    /* Key-in-lock animation (i.java:8947-8960): spend the key, mark the lock
-     * as unlocked and open its linked gate. Movement is suppressed meanwhile. */
+    /* Key-in-lock animation (i.java:8942-8962):
+     * aframe 0 (10 ticks): hold key overhead (y - 12);
+     * aframe 1 (7 ticks): reach left (17) or right (18) into lock, spend key,
+     * mark lock unlocked (0x10000), and trigger gate opening + spinning key! */
     if (g->key_unlock_anim) {
-        if (!g->key_unlock_consumed) {
+        if (g->move_off > 0) {
+            g->move_off -= 6;
+            if (g->move_off < 0) g->move_off = 0;
+        }
+        if (g->player_anim.frame > 0 && !g->key_unlock_consumed) {
             int32_t *lo = &g->obj[g->key_unlock_y][g->key_unlock_x];
             int kind = *lo & 0xFF;
             if (kind == 9) {
@@ -2753,11 +2942,13 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
             }
             *lo |= 0x10000;
             g->key_unlock_consumed = 1;
+            g->pickup_tile = -1;
         }
         if (dr_anim_is_done(&g->player_anim)) {
             g->key_unlock_anim = 0;
             g->key_unlock_consumed = 0;
             g->pickup_tile = -1;
+            g->move_off = 0;
             dr_anim_set(&g->player_anim, (g->facing_dir ? g->facing_dir : 2) - 1);
         } else {
             dr_anim_update(&g->player_anim);
@@ -3015,15 +3206,36 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
                     }
                     g->puzzle_zone = -1;
                 } else {
-                    /* Ensure exit gate above obj 17 is closed while enemies remain (bE() 11631) */
+                    /* 1:1 v(cm) + bE() (i.java:11661-11695, 12697-12700):
+                     * Find the open exit gate or locked reward chest above obj 17,
+                     * smoothly pan camera to it, slam it shut on camera, pan back,
+                     * and display the riddle objective banner! */
+                    int fx = -1, fy = -1;
                     for (zy = 1; zy < g->height; ++zy) {
                         for (zx = 0; zx < g->width; ++zx) {
                             int32_t zo = g->obj[zy][zx];
-                            if ((zo & 0xFF) == 17 && ((zo >> 8) & 0xFF) == cm &&
-                                (g->obj[zy - 1][zx] & 0xFF) == 7) {
-                                slam_gate(g, zx, zy - 1, now_ms);
+                            if ((zo & 0xFF) == 17 && ((zo >> 8) & 0xFF) == cm) {
+                                int32_t uo = g->obj[zy - 1][zx];
+                                int uk = uo & 0xFF;
+                                if ((uk == 7 && ((uo >> 12) & 0x0F) != 0) ||
+                                    uk == 14 || uk == 33) {
+                                    fx = zx;
+                                    fy = zy - 1;
+                                }
                             }
                         }
+                    }
+                    if (fx >= 0) {
+                        g->puzzle_focus_x = fx;
+                        g->puzzle_focus_y = fy;
+                        g->puzzle_pan_x = fx * DR_TILE_PX - 108;
+                        g->puzzle_pan_y = fy * DR_TILE_PX - 108;
+                        g->puzzle_cam_state = 1;
+                        g->puzzle_cam_timer = 0;
+                        g->move_dir = 0;
+                        g->turning = 0;
+                        g->pushing = 0;
+                        dr_anim_set(&g->player_anim, d - 1);
                     }
                 }
             }
@@ -3038,6 +3250,7 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
             if (!start_cutscene(g, sid) &&
                 sid == 28 && g->cur_world == 0 && g->cur_room == 13) {
                 play_sfx(g, MUS_CLEAR, now_ms);
+                g->medallion_slot = -1;
                 g->state = DR_STATE_MEDALLION;
                 g->state_timer = 0;
                 return;
@@ -3148,10 +3361,21 @@ void dr_game_tick(struct dr_game *g, uint64_t now_ms)
         break;
 
     case DR_STATE_WORLD_SELECT:
-        if (g->pressed & (DR_KEY_LEFT | DR_KEY_UP))
-            g->select_world = (g->select_world + 2) % 3;
-        if (g->pressed & (DR_KEY_RIGHT | DR_KEY_DOWN))
-            g->select_world = (g->select_world + 1) % 3;
+        /* 1:1 2D layout from f.a / f.c:
+         * 0 = Angkor (top-left), 1 = Bavaria (top-right), 2 = Tibet (bottom) */
+        if (g->pressed & DR_KEY_LEFT) {
+            if (g->select_world == 1 || g->select_world == 2)
+                g->select_world = 0;
+        } else if (g->pressed & DR_KEY_RIGHT) {
+            if (g->select_world == 0 || g->select_world == 2)
+                g->select_world = 1;
+        } else if (g->pressed & DR_KEY_DOWN) {
+            if (g->select_world == 0 || g->select_world == 1)
+                g->select_world = 2;
+        } else if (g->pressed & DR_KEY_UP) {
+            if (g->select_world == 2)
+                g->select_world = 0;
+        }
         if (g->pressed & (DR_KEY_FIRE | DR_KEY_LSK)) {
             g->select_stage = 0;
             g->state = DR_STATE_STAGE_MAP;
@@ -3160,50 +3384,102 @@ void dr_game_tick(struct dr_game *g, uint64_t now_ms)
         }
         break;
 
-    case DR_STATE_MEDALLION:
+    case DR_STATE_MEDALLION: {
+        /* 1:1 i.c(int) (i.java:3488-3550): fly world gem from (10,10) at (+3,+2) px/tick
+         * into exact slot center (120 + f.c[2*s], 136 + f.c[2*s+1]), flash 20 ticks,
+         * then play sp_fx anim 5 sparkle before continuing to map! */
+        static const int pin_xy[6] = { -24, -23, 24, -23, 0, 23 };
+        int slot = (g->medallion_slot >= 0 && g->medallion_slot < 3) ? g->medallion_slot : 0;
+        int tx = 120 + pin_xy[slot * 2];
+        int ty = 136 + pin_xy[slot * 2 + 1];
+        int fx_len = (g->sp_fx.n_anims > 5) ? dr_sprite_anim_frames(&g->sp_fx, 5) : 6;
+        if (g->state_timer == 0) {
+            g->med_x = 10;
+            g->med_y = 10;
+            g->med_flash = 0;
+            g->med_fx = 0;
+        }
         g->state_timer++;
-        if (g->state_timer >= 90 ||
+        if (g->med_x < tx) { g->med_x += 3; if (g->med_x > tx) g->med_x = tx; }
+        else if (g->med_x > tx) { g->med_x -= 3; if (g->med_x < tx) g->med_x = tx; }
+        if (g->med_y < ty) { g->med_y += 2; if (g->med_y > ty) g->med_y = ty; }
+        else if (g->med_y > ty) { g->med_y -= 2; if (g->med_y < ty) g->med_y = ty; }
+
+        if (g->med_x == tx && g->med_y == ty) {
+            if (g->med_flash < 20)
+                g->med_flash++;
+            else if (g->med_fx < fx_len)
+                g->med_fx++;
+        }
+        if ((g->med_flash >= 20 && g->med_fx >= fx_len && g->state_timer >= 95) ||
             (g->state_timer >= 15 && (g->pressed & (DR_KEY_FIRE | DR_KEY_LSK)))) {
-            g->select_world = 0;
-            g->select_stage = 0;
-            g->state = DR_STATE_STAGE_MAP;
+            if (g->medallion_slot >= 0 && g->medallion_slot < 2) {
+                /* Boss crystal unlocked next world -> go to World Select */
+                g->select_world = g->medallion_slot + 1;
+                g->select_stage = 0;
+                g->state = DR_STATE_WORLD_SELECT;
+            } else {
+                g->select_world = (slot >= 0 && slot < 3) ? slot : 0;
+                g->select_stage = 0;
+                g->state = DR_STATE_STAGE_MAP;
+            }
         }
         break;
+    }
 
     case DR_STATE_STAGE_MAP: {
+        /* 1:1 port of i.cD() (i.java:16691-16840): directional graph navigation
+         * without wraparound when a direction has no connected stage path. */
         const struct dr_world_map *wm = &g->stage_maps[g->select_world];
         int n = wm->count;
-        int dir_x = 0, dir_y = 0;
+        int dkey = 0; /* 1=RIGHT, 2=UP, 3=DOWN, 4=LEFT (matches i.cD() var1_1) */
         if (n <= 0) n = (int)g->world_rooms[g->select_world];
-        if (g->pressed & DR_KEY_LEFT)       dir_x = -1;
-        else if (g->pressed & DR_KEY_RIGHT) dir_x = 1;
-        else if (g->pressed & DR_KEY_UP)    dir_y = -1;
-        else if (g->pressed & DR_KEY_DOWN)  dir_y = 1;
-        if ((dir_x || dir_y) && wm->count > 0) {
+        if (g->pressed & DR_KEY_UP)         dkey = 2;
+        else if (g->pressed & DR_KEY_DOWN)  dkey = 3;
+        else if (g->pressed & DR_KEY_LEFT)  dkey = 4;
+        else if (g->pressed & DR_KEY_RIGHT) dkey = 1;
+        if (dkey != 0 && wm->count > 0) {
             const struct dr_map_node *cur = &wm->stages[g->select_stage];
-            int k, best = -1, best_d2 = 0x7fffffff;
+            int cand0 = -1, cand1 = -1, k;
             for (k = 0; k < cur->n_nbs; ++k) {
                 int nx = cur->nbs[k][0], ny = cur->nbs[k][1];
-                int dx = nx - cur->gx, dy = ny - cur->gy;
-                if ((dir_x < 0 && dx < 0) || (dir_x > 0 && dx > 0) ||
-                    (dir_y < 0 && dy < 0) || (dir_y > 0 && dy > 0)) {
-                    int m, d2 = dx * dx + dy * dy;
-                    for (m = 0; m < wm->count; ++m) {
-                        if (wm->stages[m].gx == nx && wm->stages[m].gy == ny && d2 < best_d2) {
-                            best = m;
-                            best_d2 = d2;
-                        }
+                int ok = 0;
+                if (dkey == 1 && nx > cur->gx) ok = 1;
+                else if (dkey == 4 && nx < cur->gx) ok = 1;
+                else if (dkey == 2 && ny < cur->gy) ok = 1;
+                else if (dkey == 3 && ny > cur->gy) ok = 1;
+                if (ok) {
+                    if (cand0 < 0) cand0 = k;
+                    else cand1 = k;
+                }
+            }
+            if (cand0 >= 0) {
+                int pick = cand0, m;
+                if (cand1 >= 0) {
+                    int x0 = cur->nbs[cand0][0], y0 = cur->nbs[cand0][1];
+                    int x1 = cur->nbs[cand1][0], y1 = cur->nbs[cand1][1];
+                    if (dkey == 1 || dkey == 4) {
+                        int dx0 = cur->gx - x0; if (dx0 < 0) dx0 = -dx0;
+                        int dx1 = cur->gx - x1; if (dx1 < 0) dx1 = -dx1;
+                        if (y0 == cur->gy) pick = cand0;
+                        else if (y1 == cur->gy) pick = cand1;
+                        else pick = (dx0 > dx1) ? cand0 : cand1;
+                    } else {
+                        if (x0 == cur->gx) pick = cand0;
+                        else if (x1 != cur->gx && x0 > x1) pick = cand0;
+                        else pick = cand1;
+                    }
+                }
+                for (m = 0; m < wm->count; ++m) {
+                    if (wm->stages[m].gx == cur->nbs[pick][0] &&
+                        wm->stages[m].gy == cur->nbs[pick][1]) {
+                        g->select_stage = m;
+                        break;
                     }
                 }
             }
-            if (best >= 0)
-                g->select_stage = best;
-            else if (dir_x < 0 || dir_y < 0)
-                g->select_stage = (g->select_stage + n - 1) % n;
-            else
-                g->select_stage = (g->select_stage + 1) % n;
-        } else if (dir_x || dir_y) {
-            if (dir_x < 0 || dir_y < 0)
+        } else if (dkey != 0 && n > 0) {
+            if (dkey == 4 || dkey == 2)
                 g->select_stage = (g->select_stage + n - 1) % n;
             else
                 g->select_stage = (g->select_stage + 1) % n;
@@ -3260,9 +3536,31 @@ void dr_game_tick(struct dr_game *g, uint64_t now_ms)
     case DR_STATE_LEVEL_CLEAR:
         g->state_timer++;
         if (g->state_timer >= 10 && (g->pressed & (DR_KEY_FIRE | DR_KEY_LSK))) {
-            /* Transition to Stage Map (or World Map) */
+            /* Advance stage cursor to next connected main stage (i.N() 3121-3152) */
+            const struct dr_world_map *wm = &g->stage_maps[g->cur_world];
+            int cur_idx = -1, next_idx = -1, m, k;
             g->select_world = g->cur_world;
-            g->select_stage = 0;
+            for (m = 0; m < wm->count; ++m) {
+                if (wm->stages[m].room_id == g->cur_room) {
+                    cur_idx = m;
+                    break;
+                }
+            }
+            if (cur_idx >= 0) {
+                const struct dr_map_node *nd = &wm->stages[cur_idx];
+                next_idx = cur_idx;
+                for (k = 0; k < nd->n_nbs; ++k) {
+                    for (m = 0; m < wm->count; ++m) {
+                        if (wm->stages[m].gx == nd->nbs[k][0] &&
+                            wm->stages[m].gy == nd->nbs[k][1] &&
+                            wm->stages[m].kind == 0 &&
+                            wm->stages[m].room_id > nd->room_id) {
+                            next_idx = m;
+                        }
+                    }
+                }
+                g->select_stage = next_idx;
+            }
             g->state = DR_STATE_STAGE_MAP;
         }
         break;
@@ -3422,8 +3720,10 @@ static void render_world(struct dr_game *g)
                 dr_sprite_draw_module(&g->sp_exit, fb, 0, sx, sy, 0);
             } else if (okind == 7) {
                 int st = ((o >> 12) & 0x0F) - 1;
+                int up_lock = (y > 0 && ((g->obj[y - 1][x] & 0xFF) == 8 ||
+                                         (g->obj[y - 1][x] & 0xFF) == 9));
                 if (st < 0) st = 0;
-                if (st < g->sp_gate.n_frames)
+                if (!up_lock && st < g->sp_gate.n_frames)
                     dr_sprite_draw_frame(&g->sp_gate, fb, st, sx, sy, 0);
                 if (st + 3 < g->sp_gate.n_frames)
                     dr_sprite_draw_frame(&g->sp_gate, fb, st + 3, sx, sy, 0);
@@ -3451,9 +3751,11 @@ static void render_world(struct dr_game *g)
                     dr_fb_set_clip(fb, 0, DR_VIEW_Y, DR_FB_W, DR_VIEW_H);
                 }
             } else if (okind == 8 || okind == 9) {
-                /* 1:1 aG() (i.java:6078-6097): wall keyhole (palette 0=red, 1=blue) */
+                /* 1:1 aG() (i.java:6078-6097): wall keyhole (palette 0=red, 1=blue),
+                 * spinning frames 1..6 while gate opens (0x20000), resting at 1 once open! */
                 if (g->sp_switches.n_frames > 0) {
-                    int kf = (o & 0x10000) ? 1 : 0;
+                    int kf = (o & 0x20000) ? (1 + (int)((g->frame >> 2) % 6u)) :
+                             ((o & 0x10000) ? 1 : 0);
                     if (kf >= g->sp_switches.n_frames) kf = 0;
                     g->sp_switches.cur_palette =
                         (okind == 8 && g->sp_switches.n_palettes > 1) ? 1 : 0;
@@ -3679,14 +3981,14 @@ static void render_world(struct dr_game *g)
         dr_anim_apply_delta(&g->player_anim);
         dr_anim_draw(&g->player_anim, fb);
 
-        if ((g->player_anim.anim == 40 || g->player_anim.anim == 48 ||
-             g->player_anim.anim == 17 || g->player_anim.anim == 18) &&
-            g->pickup_tile >= 0 &&
-            g->player_anim.frame >
-                (g->player_anim.anim == 40 ? 13 :
-                 g->player_anim.anim == 48 ? 6 : 0)) {
+        if (g->pickup_tile >= 0 &&
+            (((g->player_anim.anim == 40 || g->player_anim.anim == 48) &&
+              g->player_anim.frame > (g->player_anim.anim == 40 ? 13 : 6)) ||
+             ((g->player_anim.anim == 17 || g->player_anim.anim == 18) &&
+              g->player_anim.frame == 0))) {
             int ix = g->player_anim.x;
-            int iy = g->player_anim.y - DR_TILE_PX;
+            int iy = g->player_anim.y -
+                     ((g->player_anim.anim == 17 || g->player_anim.anim == 18) ? 12 : DR_TILE_PX);
             switch (g->pickup_tile) {
             case 2:
                 g->sp_diamond.cur_palette = (g->sp_diamond.n_palettes > 1) ? 1 : 0;
@@ -3734,7 +4036,8 @@ static void render_world(struct dr_game *g)
         }
     }
 
-    /* Pass 3: Foreground props (Buddha statues obj 20..23, arrows obj 31, bR() smoke) & FX */
+    /* Pass 3: Foreground props (Buddha statues obj 20..23, arrows obj 31,
+     * secret-hiding hanging vines & archways obj >= 80, bR() smoke) & FX */
     for (y = y0; y <= y1; ++y) {
         for (x = x0; x <= x1; ++x) {
             int32_t o = g->obj[y][x];
@@ -3753,6 +4056,10 @@ static void render_world(struct dr_game *g)
                         dr_sprite_draw_aframe(&g->sp_arrow, fb, anim,
                                               (int)((g->frame >> 1) % (uint32_t)nf), sx, sy, 0);
                 }
+            } else if (okind >= 80 && okind < 255 &&
+                       okind - 80 < g->sp_terrain.n_frames) {
+                /* 1:1 i.java:4428-4430: foreground hanging vines & secret wall covers */
+                dr_sprite_draw_frame(&g->sp_terrain, fb, okind - 80, sx, sy, 0);
             }
             if (smoke > 0 && smoke < 15u && g->sp_dust.n_anims > 0) {
                 int nf = dr_sprite_anim_frames(&g->sp_dust, 0);
@@ -3787,6 +4094,34 @@ static void render_world(struct dr_game *g)
 
     /* Pass 5: Top & bottom HUD */
     render_hud(g);
+
+    /* Pass 5b: Puzzle objective banner (i.java:4522-4525: "DEFEAT EVERYONE!", etc.) */
+    if (g->dialogue_id < 0 && g->puzzle_msg_id >= 0 && g->puzzle_msg_ticks > 0) {
+        const char *txt = lang_str(g, g->puzzle_msg_id, "DEFEAT EVERYONE!");
+        int ls[16], le[16], nlines, ln, max_w = 0, bh, bx, by;
+        dr_fb_reset_clip(fb);
+        g->sp_font.cur_palette = 0;
+        nlines = wrap_cs_text(&g->sp_font, txt, (int)strlen(txt), 216, ls, le);
+        if (nlines < 1) nlines = 1;
+        for (ln = 0; ln < nlines; ++ln) {
+            int lw = 0;
+            dr_sprite_measure_str(&g->sp_font, txt, ls[ln], le[ln], &lw, NULL);
+            if (lw > max_w) max_w = lw;
+        }
+        bh = nlines * 14 + 8;
+        bx = 120 - ((max_w + 12) >> 1);
+        by = 263 - bh;
+        dr_fb_fill_rect(fb, bx, by, max_w + 12, bh, 0x0C2F39u);
+        dr_fb_draw_rect(fb, bx, by, max_w + 11, bh - 1, 0xCE9B00u);
+        for (ln = 0; ln < nlines; ++ln) {
+            char lbuf[128];
+            int ll = le[ln] - ls[ln];
+            if (ll > 120) ll = 120;
+            memcpy(lbuf, txt + ls[ln], (size_t)ll);
+            lbuf[ll] = '\0';
+            dr_sprite_draw_str(&g->sp_font, fb, lbuf, 120, by + 4 + ln * 14, 17);
+        }
+    }
 
     /* Pass 6: 1:1 c.java Letterboxed Cutscene & Dialogue Overlay (c.java:840-875) */
     if (g->dialogue_id >= 0) {
@@ -4019,10 +4354,14 @@ void dr_game_render(struct dr_game *g)
                                      g->select_world + 1, map_x, map_y, 0);
         }
         for (w = 0; w < 3; ++w) {
+            const struct dr_sprite *gs = &g->sp_world_gem[2 - w];
             int px = 120 + pin_xy[w * 2];
             int py = 136 + pin_xy[w * 2 + 1];
-            if (g->sp_world_gem[2 - w].n_frames > 0)
-                dr_sprite_draw_frame(&g->sp_world_gem[2 - w], fb, 0, px - 12, py - 12, 0);
+            if (gs->n_frames > 0 && gs->mod_wh) {
+                int vw = gs->mod_wh[0] >> 1; /* i.v = 28 >> 1 = 14 */
+                int vh = gs->mod_wh[1] >> 1; /* i.w = 27 >> 1 = 13 */
+                dr_sprite_draw_frame(gs, fb, 0, px - vw, py - vh, 0);
+            }
         }
         if (g->sp_map_cursor.n_anims > 0) {
             int cf = (int)((g->frame >> 1) % (uint32_t)dr_sprite_anim_frames(&g->sp_map_cursor, 0));
@@ -4039,9 +4378,14 @@ void dr_game_render(struct dr_game *g)
     }
 
     case DR_STATE_MEDALLION: {
-        /* 1:1 Tutorial Room 13 Seal -> Medallion Gem Unlock Scene (i.P() 3337) */
-        static const int pin_xy[2] = { -24, -23 };
-        int map_x = 0, map_y = 0, x, y, t = g->state_timer;
+        /* 1:1 Medallion Gem Insert Scene (i.Q() + i.c(int) 3447-3550):
+         * Centers 28x27 gem at (tx - v, ty - w) = (tx - 14, ty - 13) over the
+         * 21x21 slot port on the 3-slot medallion, with flash + sparkle FX! */
+        static const int pin_xy[6] = { -24, -23, 24, -23, 0, 23 };
+        static const char *world_names[3] = { "ANGKOR WAT", "BAVARIA", "TIBET" };
+        int slot = (g->medallion_slot >= 0 && g->medallion_slot < 3) ? g->medallion_slot : 0;
+        const struct dr_sprite *gs = &g->sp_world_gem[2 - slot];
+        int map_x = 0, map_y = 0, x, y, w;
         if (g->sp_world_map.n_frames > 0) {
             int mw = g->sp_world_map.frame_rect[2] - g->sp_world_map.frame_rect[0];
             int mh = g->sp_world_map.frame_rect[3] - g->sp_world_map.frame_rect[1];
@@ -4053,22 +4397,41 @@ void dr_game_render(struct dr_game *g)
                 dr_sprite_draw_module(&g->sp_bg, fb, 0, x, y, 0);
         if (g->sp_world_map.n_frames > 1) {
             dr_sprite_draw_frame(&g->sp_world_map, fb, 0, map_x, map_y, 0);
-            if (t >= 28)
-                dr_sprite_draw_frame(&g->sp_world_map, fb, 1, map_x, map_y, 0);
+            if (g->med_flash >= 20 && slot + 1 < g->sp_world_map.n_frames)
+                dr_sprite_draw_frame(&g->sp_world_map, fb, slot + 1, map_x, map_y, 0);
         }
-        if (g->sp_world_gem[2].n_frames > 0) {
-            int gx = 120 + pin_xy[0] - 12;
-            int gy_end = 136 + pin_xy[1] - 12;
-            int gy = (t < 28) ? (-24 + (gy_end + 24) * t / 28) : gy_end;
-            dr_sprite_draw_frame(&g->sp_world_gem[2], fb, 0, gx, gy, 0);
+        /* Draw any previously collected boss gems */
+        for (w = 0; w < 3; ++w) {
+            const struct dr_sprite *ps = &g->sp_world_gem[2 - w];
+            if (w == slot || !(g->boss_gems & (1u << w)))
+                continue;
+            if (ps->n_frames > 0 && ps->mod_wh)
+                dr_sprite_draw_frame(ps, fb, 0,
+                                     120 + pin_xy[w * 2] - (ps->mod_wh[0] >> 1),
+                                     136 + pin_xy[w * 2 + 1] - (ps->mod_wh[1] >> 1), 0);
         }
-        if (t >= 28 && t < 34 && (t & 1) == 0)
-            dr_fb_fill_rect(fb, 0, 0, DR_FB_W, DR_FB_H, 0xFFFFFFu);
+        /* Draw active flying/slotted gem centered by (v=14, w=13) (i.java:3527) */
+        if (gs->n_frames > 0 && gs->mod_wh) {
+            int vw = gs->mod_wh[0] >> 1;
+            int vh = gs->mod_wh[1] >> 1;
+            int gx = (g->state_timer == 0) ? 10 : g->med_x;
+            int gy = (g->state_timer == 0) ? 10 : g->med_y;
+            dr_sprite_draw_frame(gs, fb, 0, gx - vw, gy - vh, 0);
+        }
+        if (g->med_flash > 0 && g->med_flash < 20 && (g->med_flash & 1)) {
+            uint32_t col = (uint32_t)(838860 * g->med_flash);
+            dr_fb_fill_rect(fb, 0, 0, DR_FB_W, DR_FB_H, col);
+        } else if (g->med_flash >= 20 && g->sp_fx.n_anims > 5 &&
+                   g->med_fx < dr_sprite_anim_frames(&g->sp_fx, 5)) {
+            dr_sprite_draw_aframe(&g->sp_fx, fb, 5, g->med_fx,
+                                  120 + pin_xy[slot * 2] - 12,
+                                  124 + pin_xy[slot * 2 + 1], 0);
+        }
         dr_fb_fill_rect(fb, 0, 0, DR_FB_W, 36, 0x000000u);
         dr_fb_fill_rect(fb, 0, 284, DR_FB_W, 36, 0x000000u);
         g->sp_font.cur_palette = 0;
-        dr_sprite_draw_str(&g->sp_font, fb, "ANGKOR WAT", 120, 11, 1);
-        if (t >= 32)
+        dr_sprite_draw_str(&g->sp_font, fb, world_names[slot], 120, 11, 1);
+        if (g->med_flash >= 20)
             dr_sprite_draw_str(&g->sp_font, fb,
                                lang_str(g, 98, "CONTINUE"), 5, 315, 36);
         break;
