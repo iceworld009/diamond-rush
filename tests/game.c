@@ -255,6 +255,133 @@ int main(int argc, char **argv)
     assert(g->tiles[19][31] == -1);
     assert(g->tiles[19][32] == -1);
 
+    /* 5. Green snake (19): mallet stuns, then snake resumes original patrol direction */
+    assert(dr_game_load_room(g, 0, 3));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    g->mallet_level = 1;
+    /* Green snake at (8,5) starts with fl=2 (Right); (11,5) is solid wall */
+    assert(g->tiles[5][8] == 19);
+    g->px = 7; g->py = 5; g->facing_dir = 2; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 1, DR_KEY_FIRE);
+    tick_n(g, 12, 0); /* finish mallet swing -> snake at x=9 stunned (13..14) */
+    {
+        int sx = (g->tiles[5][9] == 19) ? 9 : 8;
+        assert(g->tiles[5][sx] == 19 && ((g->flags[5][sx] >> 3) & 0x1F) >= 12);
+        tick_n(g, 56, 0); /* stun wears off -> resumes moving Right into x=10! */
+        assert(g->tiles[5][10] == 19 && ((g->flags[5][10] >> 12) & 7) == 2);
+    }
+
+    /* 6. Red snake (43) & Wall-crawling Fireball (11) in Stage 5 (Angkor room 4):
+     * - Fireball at (47,14) orbits around brush/walls
+     * - Red snake at (24,6): hit 1 & 2 stun + trigger angry chase toward player; hit 3 kills! */
+    assert(dr_game_load_room(g, 0, 4));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    g->mallet_level = 1;
+    assert(g->tiles[14][47] == 11);
+    g->px = 45; g->py = 14; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 15, 0);
+    assert(g->tiles[14][47] == -1); /* fireball crawled off (47,14) */
+    {
+        int fb_found = 0, fy, fx;
+        for (fy = 12; fy <= 17; ++fy)
+            for (fx = 44; fx <= 50; ++fx)
+                if (g->tiles[fy][fx] == 11) fb_found = 1;
+        assert(fb_found == 1);
+    }
+
+    /* Red snake at (24,6) starts moving Right (2); hit from Left, then stand ABOVE at (24,3)
+     * (off its horizontal route!) and verify it chases UP after stun expires! */
+    assert(dr_game_load_room(g, 0, 4));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    g->mallet_level = 1;
+    assert(g->tiles[6][24] == 43);
+    g->px = 23; g->py = 6; g->facing_dir = 2; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 1, DR_KEY_FIRE);
+    tick_n(g, 12, 0);
+    {
+        int rx0 = (g->tiles[6][25] == 43) ? 25 : 24;
+        assert(g->tiles[6][rx0] == 43 && ((g->flags[6][rx0] >> 3) & 0x1F) > 0);
+        /* Move player off-route to (23, 5) while snake is stunned */
+        g->px = 23; g->py = 5;
+        tick_n(g, 60, 0); /* stun expires -> angry chase moves snake UP from y=6 to y=5! */
+        {
+            int ry = -1, y, x;
+            for (y = 3; y <= 6; ++y)
+                for (x = 22; x <= 27; ++x)
+                    if (g->tiles[y][x] == 43) ry = y;
+            assert(ry == 5 || ry == 4 || ry == 3);
+        }
+    }
+    /* Hit 2 & Hit 3 on red snake -> 2nd hit stuns again, 3rd hit kills it! */
+    assert(dr_game_load_room(g, 0, 4));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    g->mallet_level = 1;
+    /* Isolate snake at (24,6) facing wall (25,6) so all 3 mallet swings land on (24,6) */
+    g->tiles[5][24] = 80; g->tiles[7][24] = 80; g->tiles[6][25] = 80;
+    g->px = 23; g->py = 6; g->facing_dir = 2; g->move_off = 0; g->move_dir = 0;
+    /* Hit 1: stuns (armor 0x10000 -> 0x08000) */
+    g->flags[6][24] = (g->flags[6][24] & ~0xFF) | 4;
+    g->offset[6][24] = 21;
+    tick_n(g, 1, DR_KEY_FIRE); tick_n(g, 15, 0);
+    assert(g->tiles[6][24] == 43 && ((g->flags[6][24] >> 3) & 0x1F) > 0);
+    g->flags[6][24] = (g->flags[6][24] & ~0xFF) | 4;
+    g->offset[6][24] = 21;
+    /* Hit 2: stuns again (armor 0x08000 -> 0x00000) */
+    tick_n(g, 1, DR_KEY_FIRE); tick_n(g, 15, 0);
+    assert(g->tiles[6][24] == 43 && ((g->flags[6][24] >> 3) & 0x1F) > 0);
+    g->flags[6][24] = (g->flags[6][24] & ~0xFF) | 4;
+    g->offset[6][24] = 21;
+    /* Hit 3: armor == 0 -> killed with smoke puff! */
+    tick_n(g, 1, DR_KEY_FIRE); tick_n(g, 15, 0);
+    assert(g->tiles[6][24] == -1);
+
+    /* 7. Stage 7 (Angkor room 6, directly before Secret 1):
+     * - Fireball (tile 11) at (7,31) crawls out instead of blocking boulders invisibly
+     * - Clearing brush around (6..7, 30) lets boulders/diamonds fall to floor y=32
+     * - Stepping on obj 26 at (12,28) locks gates (11,28) & (18,32) until red snake (14,31) dies */
+    assert(dr_game_load_room(g, 0, 6));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    assert(g->tiles[31][7] == 11);
+    g->px = 9; g->py = 32; g->move_off = 0; g->move_dir = 0;
+    /* Clear leaves at (6,30) and (7,30) near the chest at (4,32) */
+    g->tiles[30][6] = -1;
+    g->tiles[30][7] = -1;
+    g->wake[29][6] = 48;
+    g->wake[29][7] = 48;
+    tick_n(g, 60, 0);
+    /* Column 7 must not have a boulder stuck floating at y=30 above an empty y=31/y=32! */
+    assert(!(g->tiles[30][7] == 0 && g->tiles[31][7] == -1 && g->tiles[32][7] == -1));
+    assert(g->tiles[32][6] == 0 || g->tiles[32][7] == 0 || g->tiles[32][7] == 1);
+
+    /* Stage 7 red-snake puzzle arena at (11..18, 28..32) */
+    assert(dr_game_load_room(g, 0, 6));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    assert(g->puzzle_rem[0] == 1);
+    g->px = 12; g->py = 28; g->facing_dir = 2; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 2, 0);
+    assert(g->puzzle_zone == 0);
+    assert((((g->obj[28][11] >> 12) & 0x0F) == 0)); /* entrance gate slammed */
+    assert((((g->obj[32][18] >> 12) & 0x0F) == 0)); /* exit gate closed */
+    /* Drop boulder onto red snake on row 31 -> unlocks both gates! */
+    {
+        int sx = 14, k;
+        for (k = 13; k <= 17; ++k)
+            if (g->tiles[31][k] == 43) sx = k;
+        g->px = 13; g->py = 31;
+        g->tiles[31][sx - 1] = 80; g->tiles[31][sx + 1] = 80;
+        g->tiles[30][sx] = 0; g->flags[30][sx] = 3; g->offset[30][sx] = 0; g->wake[30][sx] = 48;
+    }
+    tick_n(g, 10, 0);
+    assert(g->puzzle_rem[0] == 0);
+    assert((((g->obj[28][11] >> 12) & 0x0F) != 0));
+    assert((((g->obj[32][18] >> 12) & 0x0F) != 0));
+
     dr_game_free(g);
     free(g);
     printf("Game tests passed (intro/checkpoint/pause + all %d rooms across 3 worlds)\n",

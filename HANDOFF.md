@@ -101,7 +101,24 @@ python3 tools/check_parity.py        # runs both sides
 
 ## Session addendum (latest)
 
-### Latest pass: Cutscene shake, stuck movement, Stage 4 (Angkor Room 3), & gate/mallet SFX
+### Latest pass: Wall-crawling fireballs (`tile 11`), gunpowder bombs (`tile 36`), green/red snake AI (`tile 19`/`43`), & Stage 7 (`w0.bin` Room 6) floating-boulder fix
+
+1. **Wall-crawling fireballs (`tile 11`, `bV()` / `aE()`) & Stage 7 floating-boulder bug (`src/game.h`, `src/game.c`)**:
+   - **Root cause of the Stage 7 (`w0.bin` Room 6, pre-Secret-1) floating boulder**: `(7, 31)` near the blue-gold chest `(4, 32)` contains `tile 11` (a wall-crawling fireball). Previously `tile 11` had neither update logic nor rendering, so `g->tiles[31][7]` remained `11` on screen as an invisible stationary blocker that held boulders and diamonds at `(7, 30)` / `(7, 29)` in mid-air.
+   - Loaded `gen1.f[4]` (`sp_fireball`, `a[6]`) and `gen0.f[8]` (`sp_bomb`, `a[5]`), initialized `tile 11` CW/CCW state (`fl == 1 ? 16 : 0`), and ported `bV()` (`i.java:13274-13418`) + `aE()` (`5975-6051`) for 5px/tick CW/CCW wall-hugging & corner-wrapping movement, plus `bO()` (`tile 36` gunpowder bomb ignition when `tile 11` passes at `y - 1`).
+2. **Green snake (`tile 19`) vs. Red snake (`tile 43`) AI (`e(byte)`, `a(x,y,tx,ty,true)`, `c(by,nx,ny)`)**:
+   - **Green snake (`tile 19`)**: Saved patrol direction in bits `12..14`; mallet hit clears `dir` (`0..2`) and stuns (`0x78`), after which the snake resumes its original patrol route.
+   - **Red snake (`tile 43`)**: Initialized with `0x10000` (2-hit mallet armor). Mallet hits 1 & 2 decrement `0x18000` by `0x8000`, record home `(hx, hy)` in bits `17..30`, stun (`0x78`), and on wake-up set `0xC00` (12 fast `18px` chase steps toward `(px, py)` via `snake_seek_dir`), then walk back to `(hx, hy)` and resume patrol; the 3rd mallet hit (`(fl & 0x18000) == 0`) kills it with `SFX_CRUSH` and smoke puff.
+   - Updated `enemy_can_enter()` to match `i.g(x, y)` (`12234-12238`) and added `i.i(x, y)` (`13946-13951`) boulder/falling-diamond crush checks in `tick_enemies()`.
+3. **1:1 boulder physics polish (`src/game.c`)**:
+   - `cell_free_for_rock()` now matches `i.f(x, y)` (`12228-12232`), preventing boulders/diamonds from rolling into chests (`14`/`33`) or stage exits (`5`/`28`).
+   - Mid-tip boulders (`fl & 512`) now cancel sideways tipping (`i.java:14372-14380`) if the support directly below `(x, y + 1)` clears (e.g. a fireball crawls out from underneath), dropping straight down.
+   - Boulder roll rotation (`rot`) advances at `offset == 12` and `offset == 0` (`i.java:14319-14334`).
+4. **Verification**:
+   - Added regression tests 5, 6, and 7 in `tests/game.c` covering green snake stun + patrol resume, fireball wall-crawling, red snake off-route chase + 3-hit mallet kill, Stage 7 `(7, 31)` fireball + boulder drop, and Stage 7 `(11..18, 28..32)` red-snake puzzle gates.
+   - `make -B native test sound-check`, `./build/test-game build/packs`, `./build/test-audio build/packs/snd.f`, and `python3 tools/play_level1_parallel.py` all pass cleanly.
+
+### Previous pass: Cutscene shake, stuck movement, Stage 4 (Angkor Room 3), & gate/mallet SFX
 
 1. **Cutscene screen-shake (`src/game.c`)**:
    - `g->shake` was only decremented after the `if (g->dialogue_id >= 0)` early-return in `tick_gameplay()`, while `tick_cutscene()` called `tick_physics()` (which sets `g->shake = 10` on boulder landings), leaving the camera shaking forever during cutscenes.

@@ -19,6 +19,7 @@ A portable, zero-Java **C99 + SDL3 + FluidSynth** engine that runs the original 
 <p align="center">
   <img src="docs/screenshots/world_map.png" width="220" alt="World Selection Medallion" />
   <img src="docs/screenshots/stage_map.png" width="220" alt="Angkor Stage Selection Map" />
+  <img src="docs/screenshots/stage7_fireball.png" width="220" alt="Stage 7 Wall-Crawling Fireball & Chest" />
   <img src="docs/screenshots/stage_complete.png" width="220" alt="Stage Complete Summary" />
 </p>
 
@@ -31,7 +32,7 @@ A portable, zero-Java **C99 + SDL3 + FluidSynth** engine that runs the original 
 - **Full World & Room Loader (`src/world.c`, `src/game.c`)**:
   - Loads and validates all **41 room records** across **Angkor Wat (`w0.bin`)**, **Bavaria (`w1.bin`)**, and **Tibet (`w2.bin`)**, plus graph-based stage selection maps (`map_angkor.out`, `map_scotland.out`, `map_tibet.out`) with secret-stage paths.
 - **Authentic 20 FPS Gameplay & Physics (`src/game.c`)**:
-  - Sub-tile movement (`4 ticks/tile`), in-place rotation, continuous boulder pushing (`aX` windup), rounded-ledge boulder tipping & rolling, falling diamonds, leaf brush, checkpoints, padlock diamond doors, red/blue keyholes, stone floor buttons, enemy clear-zones, snakes/spiders, spear traps, and flame/dart wall traps.
+  - Sub-tile movement (`4 ticks/tile`), in-place rotation, continuous boulder pushing (`aX` windup), rounded-ledge boulder tipping & rolling, falling diamonds, leaf brush, checkpoints, padlock diamond doors, red/blue keyholes, stone floor buttons, enemy clear-zones, green patrol snakes (`tile 19`: stun & resume route) and red hunter snakes (`tile 43`: 2-hit armor + 12-step off-route chase + return home), wall-crawling fireballs (`tile 11`), gunpowder bombs (`tile 36`), spear traps, and flame/dart wall traps.
   - Special items & upgrades: **Compass** (16-direction live HUD needle toward next checkpoint/exit) and **Mystic Mallet / Stone / Strong Hammer** (auto-facing swings, enemy stun/crush, chain-reacting weak stone blocks & crumbling boulders).
 - **Cutscene & Dialogue Script Interpreter (`demo.f` + `demoSpr.bin`)**:
   - Letterboxed cinema bars, animated explorer portraits & emotion overlays, camera pans, forced-reset tutorial puzzles, Floor Seal medallion unlock sequence, and stage-complete `PERFECT` stamp tallies.

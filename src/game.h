@@ -142,6 +142,7 @@ struct dr_game {
     struct dr_sprite sp_statue;      /* gen0.f[4] / gen2.f[1] (a[3]) */
     struct dr_sprite sp_mallet_item; /* gen1.f[9] (a[7], 3x 24x23 Mystic/Stone/Strong Hammer icons) */
     struct dr_sprite sp_explosion;   /* gen0.f[7] (a[20], tile 30 weak stone / barrel) */
+    struct dr_sprite sp_bomb;        /* gen0.f[8] (a[5], tile 36 gunpowder bomb) */
     struct dr_sprite sp_arrow;       /* gen3.f[0] (a[15], obj 31 tutorial arrow) */
     struct dr_sprite sp_demo[3];     /* demoSpr.bin[0..2] (cutscene portraits) */
     uint8_t *demo_data;              /* demo.f cutscene script table */
@@ -149,6 +150,7 @@ struct dr_game {
     struct dr_sprite sp_spikes;      /* gen0.f[9] (a[12]) */
     struct dr_sprite sp_trap_jet;    /* gen1.f[0] (g[] a[4]) */
     struct dr_sprite sp_spear;       /* gen1.f[1] (a[11]) */
+    struct dr_sprite sp_fireball;    /* gen1.f[4] (a[6], tile 11 wall-crawling fireball) */
     struct dr_sprite sp_spider;      /* gen1.f[5] (Angkor/Tibet snakes) */
     struct dr_sprite sp_snake;       /* gen1.f[7] (Bavaria spiders) */
     struct dr_sprite sp_chest_silver;/* gen2.f[2] (a[8], obj 14) */

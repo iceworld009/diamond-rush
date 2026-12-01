@@ -278,9 +278,13 @@ static int is_gate_closed(const struct dr_game *g, int x, int y)
 
 static int cell_free_for_rock(const struct dr_game *g, int x, int y)
 {
+    int okind;
     if (x < 0 || x >= g->width || y < 0 || y >= g->height)
         return 0;
     if (g->tiles[y][x] != -1)
+        return 0;
+    okind = g->obj[y][x] & 0xFF;
+    if (okind == 14 || okind == 33 || okind == 5 || okind == 28)
         return 0;
     if (is_gate_closed(g, x, y))
         return 0;
@@ -598,10 +602,16 @@ int dr_game_load_room(struct dr_game *g, int world, int room_idx)
                 g->wake[y][x] = 48;
                 if (tile == 1)
                     g->total_gems++;
+            } else if (tile == 11) {
+                /* Wall-crawling fireball (bD() 11217-11221): fl==1 -> clockwise bit 4 (16) */
+                g->flags[y][x] = (fl == 1) ? 16 : 0;
+                g->wake[y][x] = 48;
             } else if (tile == 19 || tile == 43) {
-                /* Spider (19) & Snake (43): initial patrol dir 1..4 (default Right=2) */
+                /* Green snake/spider (19) & Red snake/spider (43) (bD() 11230-11245):
+                 * Initial patrol dir 1..4 (saved in bits 12..14 too so stun resumes route),
+                 * plus bit 16 (0x10000 = 2 mallet hits before death) on red enemy 43. */
                 int dir = (fl >= 1 && fl <= 4) ? (int)fl : 2;
-                g->flags[y][x] = dir;
+                g->flags[y][x] = dir | (dir << 12) | ((tile == 43) ? 0x10000 : 0);
                 g->wake[y][x] = 48;
             } else if (tile == 28) {
                 /* Spear trap (bD() 11192-11205): >10 = fast spear (bit 3) */
@@ -765,9 +775,11 @@ int dr_game_init(struct dr_game *g, const char *packs_dir)
     load_pack_sprite(packs_dir, "gen0.f", 3, &g->sp_crumble);
     load_pack_sprite(packs_dir, "gen0.f", 4, &g->sp_statue);
     load_pack_sprite(packs_dir, "gen0.f", 7, &g->sp_explosion);
+    load_pack_sprite(packs_dir, "gen0.f", 8, &g->sp_bomb);
     load_pack_sprite(packs_dir, "gen0.f", 9, &g->sp_spikes);
     load_pack_sprite(packs_dir, "gen1.f", 0, &g->sp_trap_jet);
     load_pack_sprite(packs_dir, "gen1.f", 1, &g->sp_spear);
+    load_pack_sprite(packs_dir, "gen1.f", 4, &g->sp_fireball);
     load_pack_sprite(packs_dir, "gen1.f", 5, &g->sp_spider);
     load_pack_sprite(packs_dir, "gen1.f", 7, &g->sp_snake);
     load_pack_sprite(packs_dir, "gen1.f", 9, &g->sp_mallet_item);
@@ -873,6 +885,7 @@ void dr_game_free(struct dr_game *g)
     dr_sprite_free(&g->sp_mallet_item);
     dr_sprite_free(&g->sp_arrow);
     dr_sprite_free(&g->sp_explosion);
+    dr_sprite_free(&g->sp_bomb);
     dr_sprite_free(&g->sp_demo[0]);
     dr_sprite_free(&g->sp_demo[1]);
     dr_sprite_free(&g->sp_demo[2]);
@@ -880,6 +893,7 @@ void dr_game_free(struct dr_game *g)
     dr_sprite_free(&g->sp_spikes);
     dr_sprite_free(&g->sp_trap_jet);
     dr_sprite_free(&g->sp_spear);
+    dr_sprite_free(&g->sp_fireball);
     dr_sprite_free(&g->sp_spider);
     dr_sprite_free(&g->sp_snake);
     dr_sprite_free(&g->sp_chest_silver);
@@ -1350,7 +1364,16 @@ static void tick_physics(struct dr_game *g, uint64_t now_ms)
             if (fl & 512) {
                 int side = (dir == 4) ? -1 : (dir == 2 ? 1 : 0);
                 int nx = x + side;
-                if (side != 0 &&
+                if (y + 1 < g->height && cell_free_for_rock(g, x, y + 1) &&
+                    !(g->px == x && g->py == y + 1)) {
+                    int off = g->offset[y][x] - 6;
+                    if (off <= 0) {
+                        off = 0;
+                        g->flags[y][x] = fl & ~(512 | 7);
+                    }
+                    g->offset[y][x] = (int8_t)off;
+                    g->wake[y][x] = 24;
+                } else if (side != 0 &&
                     cell_free_for_rock(g, nx, y) &&
                     !(g->px == nx && g->py == y) &&
                     cell_free_for_rock(g, nx, y + 1) &&
@@ -1388,8 +1411,9 @@ static void tick_physics(struct dr_game *g, uint64_t now_ms)
             if (g->offset[y][x] > 0) {
                 g->offset[y][x] = (int8_t)(g->offset[y][x] - 6);
                 if (g->offset[y][x] < 0) g->offset[y][x] = 0;
-                /* Advance roll animation bits 3..5 */
-                if (fl & (1024 | 2048)) {
+                /* Advance roll animation bits 3..5 at offset 12 and 0 (i.java:14319-14334) */
+                if ((g->offset[y][x] == 0 || g->offset[y][x] == 12) &&
+                    (fl & (1024 | 2048))) {
                     int rot = ((fl >> 3) & 7);
                     rot = (fl & 1024) ? ((rot + 1) & 7) : ((rot + 7) & 7);
                     fl = (fl & ~0x38) | (rot << 3);
@@ -1546,15 +1570,51 @@ static void tick_chests(struct dr_game *g, uint64_t now_ms)
     }
 }
 
+/* 1:1 port of i.g(x, y) (i.java:12234-12238): walkable cell for enemies & fireballs */
 static int enemy_can_enter(const struct dr_game *g, int x, int y)
 {
+    int32_t o;
+    int okind;
     if (x < 0 || x >= g->width || y < 0 || y >= g->height)
         return 0;
     if (g->tiles[y][x] != -1)
         return 0;
+    o = g->obj[y][x];
+    okind = o & 0xFF;
+    if (okind == 14 || okind == 33 || okind == 4 || okind == 32)
+        return 0;
     if (is_gate_closed(g, x, y))
         return 0;
     return 1;
+}
+
+/* 1:1 port of i.a(x, y, tx, ty, true) (i.java:12950-12999): red-snake chase/homing step */
+static int snake_seek_dir(const struct dr_game *g, int x, int y, int tx, int ty)
+{
+    int dx = x - tx;
+    int dy = y - ty;
+    int adx = dx > 0 ? dx : -dx;
+    int ady = dy > 0 ? dy : -dy;
+    int dir = 0;
+
+    if (adx > ady) {
+        if (dx > 0) dir = 4;
+        else if (dx < 0) dir = 2;
+        if (dir != 0 && !enemy_can_enter(g, x - DIR_G[dir], y))
+            dir = 0;
+    }
+    if (dir == 0) {
+        if (dy > 0) dir = 1;
+        else if (dy < 0) dir = 3;
+        if (dir != 0 && !enemy_can_enter(g, x, y - DIR_G[8 + dir])) {
+            dir = 0;
+            if (dx > 0) dir = 4;
+            else if (dx < 0) dir = 2;
+            if (dir != 0 && !enemy_can_enter(g, x - DIR_G[dir], y))
+                dir = 0;
+        }
+    }
+    return dir;
 }
 
 static int opposite_dir(int dir)
@@ -1695,6 +1755,169 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                 continue;
             }
 
+            if (t == 11) {
+                /* 1:1 bV() (i.java:13274-13418): wall-crawling fireball */
+                int32_t fl = g->flags[y][x];
+                int fade = (fl >> 8) & 0x0F;
+                if (fade != 0) {
+                    if (fade >= 4) {
+                        g->tiles[y][x] = -1;
+                        g->flags[y][x] = 0;
+                        g->offset[y][x] = 0;
+                    } else if (((g->frame >> 1) & 1u) == 0) {
+                        g->flags[y][x] = fl + 256;
+                    }
+                    continue;
+                }
+                if (g->offset[y][x] <= 4) {
+                    int cw = (fl & 16) != 0;
+                    int dir = fl & 7;
+                    g->wake[y][x] = 24;
+                    if (dir == 0) {
+                        /* Pick initial wall-crawl direction from adjacent solid tile */
+                        int ndir = 0;
+                        if (x > 0 && g->tiles[y][x - 1] >= 0)
+                            ndir = cw ? 1 : 3;
+                        else if (y + 1 < g->height && g->tiles[y + 1][x] >= 0)
+                            ndir = cw ? 2 : 4;
+                        if (x + 1 < g->width && g->tiles[y][x + 1] >= 0)
+                            ndir = cw ? 3 : 1;
+                        if (y + 1 < g->height && g->tiles[y + 1][x] >= 0)
+                            ndir = cw ? 4 : 2;
+                        if (ndir == 0 && y > 0 && g->tiles[y - 1][x] >= 0)
+                            ndir = cw ? 2 : 4;
+                        if (ndir == 0)
+                            ndir = cw ? 2 : 4;
+                        g->flags[y][x] = (fl & ~7) | ndir;
+                    } else {
+                        int fx = 0, fy = 0, wx = 0, wy = 0, turn_wall = 0, turn_in = 0;
+                        switch (dir) {
+                        case 3:
+                            wx = cw ? 1 : -1;
+                            turn_wall = cw ? 2 : 4;
+                            turn_in = cw ? 4 : 2;
+                            fy = 1;
+                            break;
+                        case 2:
+                            wy = cw ? -1 : 1;
+                            turn_wall = cw ? 1 : 3;
+                            turn_in = cw ? 3 : 1;
+                            fx = 1;
+                            break;
+                        case 1:
+                            wx = cw ? -1 : 1;
+                            turn_wall = cw ? 4 : 2;
+                            turn_in = cw ? 2 : 4;
+                            fy = -1;
+                            break;
+                        case 4:
+                            wy = cw ? 1 : -1;
+                            turn_wall = cw ? 3 : 1;
+                            turn_in = cw ? 1 : 3;
+                            fx = -1;
+                            break;
+                        }
+                        if (enemy_can_enter(g, x + fx, y + fy) &&
+                            enemy_can_enter(g, x + wx, y + wy) &&
+                            enemy_can_enter(g, x + wx - fx, y + wy - fy)) {
+                            /* Floating in open air: keep moving straight */
+                            if (g->offset[y][x] <= 0) {
+                                int nx = x + fx, ny = y + fy;
+                                g->tiles[ny][nx] = 11;
+                                g->flags[ny][nx] = fl;
+                                g->offset[ny][nx] = 18;
+                                g->tiles[y][x] = -1;
+                                g->flags[y][x] = 0;
+                                g->offset[y][x] = 0;
+                                moved_this_tick[ny][nx] = 1;
+                                wake_around(g, x, y);
+                                if (g->px == nx && g->py == ny)
+                                    damage_player(g, 1, now_ms);
+                                continue;
+                            }
+                        } else if (enemy_can_enter(g, x + wx, y + wy)) {
+                            /* Wrap around outer corner of wall */
+                            int nx = x + wx, ny = y + wy;
+                            g->tiles[ny][nx] = 11;
+                            g->flags[ny][nx] = (fl & ~7) | turn_wall;
+                            g->offset[ny][nx] = 18;
+                            g->tiles[y][x] = -1;
+                            g->flags[y][x] = 0;
+                            g->offset[y][x] = 0;
+                            moved_this_tick[ny][nx] = 1;
+                            wake_around(g, x, y);
+                            if (g->px == nx && g->py == ny)
+                                damage_player(g, 1, now_ms);
+                            continue;
+                        } else if (enemy_can_enter(g, x + fx, y + fy)) {
+                            /* Continue straight along wall */
+                            if (g->offset[y][x] <= 0) {
+                                int nx = x + fx, ny = y + fy;
+                                g->tiles[ny][nx] = 11;
+                                g->flags[ny][nx] = fl;
+                                g->offset[ny][nx] = 18;
+                                g->tiles[y][x] = -1;
+                                g->flags[y][x] = 0;
+                                g->offset[y][x] = 0;
+                                moved_this_tick[ny][nx] = 1;
+                                wake_around(g, x, y);
+                                if (g->px == nx && g->py == ny)
+                                    damage_player(g, 1, now_ms);
+                                continue;
+                            }
+                        } else {
+                            /* Hit inner corner: turn away from obstacle */
+                            g->flags[y][x] = (fl & ~7) | turn_in;
+                        }
+                    }
+                    wake_around(g, x, y);
+                }
+                if (g->px == x && g->py == y)
+                    damage_player(g, 1, now_ms);
+                if (g->offset[y][x] > 0) {
+                    g->offset[y][x] = (int8_t)(g->offset[y][x] - 5);
+                    if (g->offset[y][x] < 0) g->offset[y][x] = 0;
+                }
+                continue;
+            }
+
+            if (t == 36) {
+                /* 1:1 bO() + bd() (i.java:12674-12686, 7728-7744): gunpowder bomb triggered
+                 * when fireball (11) passes directly above (y - 1) */
+                if (g->offset[y][x] == 0) {
+                    if (y > 0 && g->tiles[y - 1][x] == 11) {
+                        g->offset[y][x] = 1;
+                        if (g->puzzle_zone >= 0 && g->puzzle_zone < 32 &&
+                            g->puzzle_rem[g->puzzle_zone] > 0) {
+                            /* bS() count decrement for bomb puzzle rooms */
+                            g->puzzle_rem[g->puzzle_zone]--;
+                            if (g->puzzle_rem[g->puzzle_zone] <= 0) {
+                                int zx, zy;
+                                play_sfx(g, SFX_ROCK_PUSH, now_ms);
+                                for (zy = 1; zy < g->height; ++zy) {
+                                    for (zx = 0; zx < g->width; ++zx) {
+                                        int32_t zo = g->obj[zy][zx];
+                                        if ((zo & 0xFF) == 17 && ((zo >> 8) & 0xFF) == g->puzzle_zone) {
+                                            int32_t uo = g->obj[zy - 1][zx];
+                                            int uk = uo & 0xFF;
+                                            if (uk == 7 && ((uo >> 12) & 0x0F) == 0)
+                                                g->obj[zy - 1][zx] = (uo & ~0xF000) | 0x1000;
+                                            else if (uk == 14 || uk == 33)
+                                                g->obj[zy - 1][zx] = uk;
+                                        }
+                                    }
+                                }
+                                g->puzzle_zone = -1;
+                            }
+                        }
+                    }
+                } else {
+                    if (y > 0 && g->px == x && g->py == y - 1)
+                        damage_player(g, 1, now_ms);
+                }
+                continue;
+            }
+
             if (t == 22 || t == 23) {
                 /* Wall flame/dart trap (i.java:11728-11731, 12705-12717):
                  * 22 shoots RIGHT (+1), 23 shoots LEFT (-1) */
@@ -1729,14 +1952,35 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                 continue;
 
             {
+                /* 1:1 e(byte) (i.java:13005-13153):
+                 * - Green snake/spider (19): stunned on mallet hit, then resumes patrol route.
+                 * - Red snake/spider (43): stunned on mallet hit, then chases player for 12
+                 *   steps (bits 8..11 = 0xC00, step offset 18), then returns home (bits 17..30)
+                 *   and resumes its patrol route; 3rd mallet hit kills it. */
                 int32_t fl = g->flags[y][x];
                 int dir = fl & 7;
                 int stun = (fl >> 3) & 0x1F;
                 int ex, ey, dx, dy;
 
+                /* 1:1 i.i(x, y) (i.java:13023-13026, 13946-13951): boulder/falling-diamond crush */
+                if (y > 0 && g->offset[y - 1][x] <= 6 && is_rounded(g, x, y - 1) &&
+                    (((g->flags[y - 1][x] & 7) == 3) ||
+                     ((g->obj[y][x] & 0xFF) != 16 && g->tiles[y - 1][x] != 1))) {
+                    kill_enemy_at(g, x, y, now_ms);
+                    wake_around(g, x, y);
+                    continue;
+                }
+
                 if (stun > 0) {
-                    if ((g->frame & 3) == 0)
-                        g->flags[y][x] = (fl & ~0xF8) | ((stun - 1) << 3);
+                    if ((g->frame & 3u) == 0) {
+                        stun--;
+                        fl = (fl & ~0xF8) | (stun << 3);
+                        if (t == 43 && stun == 0) {
+                            /* Wake up angry -> 12-step fast chase toward player! */
+                            fl = (fl & ~0xF00) | 0xC00;
+                        }
+                        g->flags[y][x] = fl;
+                    }
                     g->offset[y][x] = 0;
                     continue;
                 }
@@ -1745,35 +1989,82 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                     g->offset[y][x] = (int8_t)(g->offset[y][x] - 3);
                     if (g->offset[y][x] < 0) g->offset[y][x] = 0;
                 } else {
-                    int nx, ny;
-                    if (dir < 1 || dir > 4) dir = 2;
-                    nx = x - DIR_G[dir];
-                    ny = y - DIR_G[dir + 8];
-                    if (enemy_can_enter(g, nx, ny)) {
+                    int chase = (t == 43) ? ((fl >> 8) & 0x0F) : 0;
+                    int step_dx = 0, step_dy = 0, step_off = 21;
+
+                    if (chase > 0) {
+                        /* Angry red snake: actively chase player! (i.java:13037-13050) */
+                        int sdir = snake_seek_dir(g, x, y, g->px, g->py);
+                        fl -= 256;
+                        dir = sdir;
+                        fl = (fl & ~7) | dir;
+                        if (sdir != 0) {
+                            step_dx = -DIR_G[sdir];
+                            step_dy = -DIR_G[sdir + 8];
+                            step_off = 18;
+                        }
+                    } else if ((fl & 0xFE0000) != 0) {
+                        /* Chase ended: walk back to home tile before resuming route (13052-13069) */
+                        int hx = (fl >> 17) & 0x7F;
+                        int hy = (fl >> 24) & 0x7F;
+                        if (x == hx && y == hy) {
+                            fl &= ~0x7FFE0000;
+                            dir = (fl < 0) ? 1 : 2;
+                            fl = (fl & ~7) | dir | (dir << 12);
+                        } else {
+                            int sdir = snake_seek_dir(g, x, y, hx, hy);
+                            dir = sdir;
+                            fl = (fl & ~7) | dir;
+                            if (sdir != 0) {
+                                step_dx = -DIR_G[sdir];
+                                step_dy = -DIR_G[sdir + 8];
+                            }
+                        }
+                    } else if (dir == 0) {
+                        /* Resume saved patrol direction from bits 12..14 (13070-13082) */
+                        int saved_dir = (fl >> 12) & 7;
+                        if (saved_dir < 1 || saved_dir > 4) saved_dir = 2;
+                        dir = saved_dir;
+                        fl = (fl & ~7) | dir;
+                        if (enemy_can_enter(g, x - DIR_G[dir], y - DIR_G[dir + 8])) {
+                            step_dx = -DIR_G[dir];
+                            step_dy = -DIR_G[dir + 8];
+                        }
+                    } else {
+                        /* Normal patrol step; reverse & store in bits 12..14 if blocked */
+                        int nx = x - DIR_G[dir];
+                        int ny = y - DIR_G[dir + 8];
+                        if (enemy_can_enter(g, nx, ny)) {
+                            step_dx = -DIR_G[dir];
+                            step_dy = -DIR_G[dir + 8];
+                            fl = (fl & ~0x7000) | (dir << 12);
+                        } else {
+                            int rev = opposite_dir(dir);
+                            fl = (fl & ~(7 | 0x7000)) | (rev << 12);
+                            dir = 0;
+                        }
+                    }
+
+                    if (step_dx != 0 || step_dy != 0) {
+                        int nx = x + step_dx, ny = y + step_dy;
                         g->tiles[y][x] = -1;
                         g->flags[y][x] = 0;
                         g->tiles[ny][nx] = t;
-                        g->flags[ny][nx] = (fl & ~7) | dir;
-                        g->offset[ny][nx] = 21;
+                        g->flags[ny][nx] = fl;
+                        g->offset[ny][nx] = (int8_t)step_off;
                         moved_this_tick[ny][nx] = 1;
-                        x = nx;
-                        y = ny;
-                        /* Re-clamp loop indices won't skip: check collision at new cell */
-                        ex = nx * DR_TILE_PX + DIR_G[dir] * 21;
-                        ey = ny * DR_TILE_PX + DIR_G[dir + 8] * 21;
+                        ex = nx * DR_TILE_PX + DIR_G[dir] * step_off;
+                        ey = ny * DR_TILE_PX + DIR_G[dir + 8] * step_off;
                         dx = ex - ppx; if (dx < 0) dx = -dx;
                         dy = ey - ppy; if (dy < 0) dy = -dy;
-                        if (dx < 18 && dy < 18)
+                        if (dx < 18 && dy < 18) {
                             damage_player(g, 1, now_ms);
-                        /* Restore loop coords */
-                        x = nx + DIR_G[dir];
-                        y = ny + DIR_G[dir + 8];
+                            if (t == 43 && ((fl >> 8) & 0x0F) != 0)
+                                g->flags[ny][nx] &= ~0xF00;
+                        }
                         continue;
-                    } else {
-                        /* Reverse direction at obstacle (i.java:13088-13114) */
-                        dir = opposite_dir(dir);
-                        g->flags[y][x] = (fl & ~7) | dir;
                     }
+                    g->flags[y][x] = fl;
                 }
 
                 /* Player bounding-box collision check (i.java:13146) */
@@ -1781,8 +2072,11 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                 ey = y * DR_TILE_PX + DIR_G[dir + 8] * g->offset[y][x];
                 dx = ex - ppx; if (dx < 0) dx = -dx;
                 dy = ey - ppy; if (dy < 0) dy = -dy;
-                if (dx < 18 && dy < 18)
+                if (dx < 18 && dy < 18) {
                     damage_player(g, 1, now_ms);
+                    if (t == 43 && ((fl >> 8) & 0x0F) != 0)
+                        g->flags[y][x] &= ~0xF00;
+                }
             }
         }
     }
@@ -2302,10 +2596,28 @@ static void apply_mallet_hit(struct dr_game *g, uint64_t now_ms)
                     g->mallet_hit_done = 1;
                     if (g->mallet_level >= 8) {
                         kill_enemy_at(g, nx, ny, now_ms);
-                    } else {
-                        /* Stun enemy (c(by, nx, ny) i.java:7713-7726) */
+                    } else if ((fl & 0xF8) == 0) {
+                        /* 1:1 c(by, nx, ny) (i.java:7713-7726):
+                         * Green snake (19): stuns (`0x78`), keeping patrol dir in bits 12..14.
+                         * Red snake (43): decrements 2-hit armor (`0x18000`) & records home
+                         * coords (`bits 17..30`) for post-stun chase; dies on 3rd mallet hit! */
+                        int cur_dir = fl & 7;
+                        if (cur_dir >= 1 && cur_dir <= 4 && ((fl >> 12) & 7) == 0)
+                            fl |= (cur_dir << 12);
+                        if (nt == 43) {
+                            if ((fl & 0x18000) == 0) {
+                                kill_enemy_at(g, nx, ny, now_ms);
+                                continue;
+                            }
+                            fl -= 32768;
+                            fl = (fl & ~0x7FFE0000) | ((nx & 0x7F) << 17) | ((ny & 0x7F) << 24);
+                            if (cur_dir == 1 || cur_dir == 3)
+                                fl |= (int32_t)0x80000000u;
+                            else
+                                fl &= 0x7FFFFFFF;
+                        }
                         play_sfx(g, SFX_CRUSH, now_ms);
-                        g->flags[ny][nx] = (fl & ~0xF8) | 0x78;
+                        g->flags[ny][nx] = (fl & ~0xFF) | 0x78; /* clear dir 0..2, set stun=15 */
                         g->offset[ny][nx] = 0;
                     }
                 }
@@ -3208,6 +3520,31 @@ static void render_world(struct dr_game *g)
                 case 10:
                     dr_sprite_draw_module(&g->sp_leaves, fb, 0, sx, sy, 0);
                     break;
+                case 11: {
+                    /* 1:1 aE() (i.java:5975-6051): wall-crawling fireball (gen1.f[4] a[6]) */
+                    int fade = (fl >> 8) & 0x0F;
+                    if (fade < 4 && g->sp_fireball.n_modules > 0) {
+                        int m = (fade == 0) ? (int)((g->frame >> 1) % 3u) : (2 + fade);
+                        int fx = sx + off * DIR_G[dir] + 2;
+                        int fy = sy + off * DIR_G[dir + 8] + 2;
+                        int cw = (fl & 16) != 0;
+                        if (m >= g->sp_fireball.n_modules)
+                            m = g->sp_fireball.n_modules - 1;
+                        if (!cw) {
+                            if (dir == 1) fx += 4;
+                            else if (dir == 2) fy += 4;
+                            else if (dir == 3) fx -= 4;
+                            else if (dir == 4) fy -= 4;
+                        } else {
+                            if (dir == 1) fx -= 4;
+                            else if (dir == 2) fy -= 4;
+                            else if (dir == 3) fx += 4;
+                            else if (dir == 4) fy += 4;
+                        }
+                        dr_sprite_draw_module(&g->sp_fireball, fb, m, fx, fy, 0);
+                    }
+                    break;
+                }
                 case 12:
                 case 14:
                 case 16: {
@@ -3247,8 +3584,9 @@ static void render_world(struct dr_game *g)
                             nf = dr_sprite_anim_frames(esp, anim_id);
                             af = nf > 0 ? (int)(g->frame % (uint32_t)nf) : 0;
                         } else {
+                            int disp_dir = (dir >= 1 && dir <= 4) ? dir : ((fl >> 12) & 7);
                             anim_id = (stun > 0 && esp->n_anims > 4) ? 4 :
-                                      (dir >= 1 && dir <= 4 ? dir - 1 : 0);
+                                      (disp_dir >= 1 && disp_dir <= 4 ? disp_dir - 1 : 0);
                             if (anim_id >= esp->n_anims) anim_id = 0;
                             nf = dr_sprite_anim_frames(esp, anim_id);
                             af = nf > 0 ? (int)((g->frame >> 1) % (uint32_t)nf) : 0;
@@ -3301,6 +3639,15 @@ static void render_world(struct dr_game *g)
                         int ef = (off > 0) ? ((off - 1) * 7 / 16) : 0;
                         if (ef >= nf) ef = nf - 1;
                         dr_sprite_draw_aframe(&g->sp_explosion, fb, 0, ef, sx, sy, 0);
+                    }
+                    break;
+                case 36:
+                    /* Gunpowder bomb (gen0.f[8] a[5], i.java:4997-5001) */
+                    if (g->sp_bomb.n_anims > 0) {
+                        int ba = (off == 1 && g->sp_bomb.n_anims > 1) ? 1 : 0;
+                        int nf = dr_sprite_anim_frames(&g->sp_bomb, ba);
+                        int bf = nf > 0 ? (int)((g->frame >> 1) % (uint32_t)nf) : 0;
+                        dr_sprite_draw_aframe(&g->sp_bomb, fb, ba, bf, sx, sy, 0);
                     }
                     break;
                 case 54:
