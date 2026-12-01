@@ -1,3 +1,12 @@
+# Latest handoff (2026-12-01)
+
+**State:** committed locally ("Fix medallion alignment, ...") but `git push origin main` was cancelled - run it (needs network). `make test` and `./build/test-game build/packs` pass.
+
+**Done (src/game.c, audio.c/h):** medallion gem centering/flight, 2D world-select + stage-map nav (no wraparound), upward gem pickup, foreground vines (obj>=80), MIDI end_tick audio release + chest SFX preemption, key unlock anim left/right, riddle camera pan + objective banner, diagonal wake on blocker removal.
+
+**Not done:** Angkor boss (w0.bin room 8). Fields are in game.h (boss_*), kill_enemy_at already guards boss_mode==4. Still to write: load b0.f[0..1] (sp_boss, sp_boss_extra), init at room load, tick_angkor_boss (i.java bu() 9623-9822, bt/bv/bw/d/c/g/h/i helpers 9535-9842), boulder-push block (i.java:10533), tile 50 damage (11840), tile 51-53 crystal -> DR_STATE_MEDALLION (12800), rendering (au 5453, at 5422, HP bar 5440). Boss anims: b0[0] has 9 anims; state-5 vertical offset I resets to 0. Boulders at (12,5),(15,5); burrows x=10,13,16 at y=9; exit gate (18,5); chest (27,6).
+**Also TODO:** regression tests for new fixes, screenshot check, README update.
+
 # Diamond Rush: 1:1 C99 Port Handoff
 
 This repository is a clean-room C99 preservation port of **Diamond Rush** (Gameloft v1.2.0, Nokia 6280, 240 × 320). Original copyrighted game assets stay local in `reference/` and `build/` (both gitignored) and are never committed.
