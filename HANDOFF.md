@@ -1,6 +1,6 @@
 # Latest handoff (2026-12-02)
 
-**State:** `origin/main` @ `82ecec6`. `make test`, `./build/test-game build/packs`,
+**State:** `origin/main` @ `fe076cc`. `make test`, `./build/test-game build/packs`,
 `make native` and `python3 tools/check_parity.py` are all green; tree clean.
 
 ### Done in the 2026-12-02 pass (commit `82ecec6`)
@@ -34,11 +34,11 @@
   `t00,t24,t25,t32,t36,t48` — unchanged from the pre-fire baseline. The 9 diffs are the known
   FIRE-latch divergence; do not "fix" without a full re-trace.
 - **New pixel-exact fire-escape check:** booted the original JAR with a reflection harness
-  (`/tmp/FireShot.java`), forced the staged `mm0.f` loader (`i(0..2)`), loaded `w0.bin` room 5
+  (`tools/midp_harness/FireShot.java`), forced the staged `mm0.f` loader (`i(0..2)`), loaded `w0.bin` room 5
   at `(11,45)`, set `aa=1200`, `ab=3`, `a[2].f=2`, `aN=200`, and rendered one frame. Compared
   with `dr_game_render()` at the same state: **0/76,800 mismatched pixels (100% exact)**,
   including the tiling lava, flame crest, collapsing pillars, sparks, pulsing border and HUD.
-  (`/tmp/firerender.c` is the C side of that check.) An earlier `(20,45)` frame differed only
+  (`tools/fire_render.c` is the C side of that check.) An earlier `(20,45)` frame differed only
   in the player sprite pose, because the harness does not tick the player animation.
 
 ### Remaining work (priority order)
