@@ -40,19 +40,29 @@
   including the tiling lava, flame crest, collapsing pillars, sparks, pulsing border and HUD.
   (`tools/fire_render.c` is the C side of that check.) An earlier `(20,45)` frame differed only
   in the player sprite pose, because the harness does not tick the player animation.
+- Two suspected fidelity gaps turned out to be non-issues, so nothing was changed:
+  - `burn_player()` omitting Java's `anim == 47` early-return (`i.java:549`): the port never puts
+    the player in anim 47, so the branch is unreachable.
+  - `ay()` border drawn at `DR_VIEW_Y` instead of `y = 0`: Java calls `drawRect(0,0,239,319)`
+    inside the `translate(0,40)` world pass (`i.java:4285,4371`), so the port's offset is exact.
 
 ### Remaining work (priority order)
 
-1. **W1/W2 fire-chain tiles are still unimplemented** (the only large gameplay gap left):
-   - Tiles `44`/`45`/`46`/`48` (+ progression `34`/`35`/`37`/`38`) are the spreading-fire
-     chain, used by **W1 rooms 4,5,6,7,8,10,11,12** and **W2 rooms 0–13**.
-   - Tick dispatch `i.java:11857-11865`: `44 -> bK()` (`12455-12570`, ignite + spread down),
+1. **W1/W2 fire tiles are still unimplemented** (the only large gameplay gap left). This is a
+   *visible* gap, not just a mechanic gap: in W1 the fires currently render as nothing.
+   - **W1**: tiles `34`/`35`/`37`/`38`, used by W1 rooms 4,5,6,7,8,10,11,12. These are the W1
+     fire sprites (`a[14]`/`a[15]`/`a[17]`), frame chosen in the movement switch
+     `i.java:4127-4129,4167-4170` from the tile's per-cell animation counter `ce`
+     (`aG/aH`); compare `rooms/w1.bin` room 4 rows 25/28 (a `35`/`34` strip of 7 tiles).
+   - **W2**: tiles `44`/`45`/`46`/`48`, used by W2 rooms 0–13 — the spreading-fire chain.
+     Tick dispatch `i.java:11857-11865`: `44 -> bK()` (`12455-12570`, ignite + spread down),
      `45 -> aL()` (`6211-…`), `46 -> bJ()` (`12254-12455`), `48 -> d(byte)/bG()`.
      Render dispatch `i.java:4094-4110`: `48 -> Z()` (`4626`), `46 -> ad()` (`4724`),
      `45 -> aK()` (`6168`), `44 -> ae()` (`4747`).
-   - **Also a walkability bug:** Java's movement switch (`i.java:10484-10485`) makes tiles
-     `34`/`35` walkable (`var15_15 = var3_3`), but `try_move()`'s allow-list in `src/game.c`
-     currently omits `34/35/37/38`, so burned ground blocks the player in W1.
+   - **Walkability is already correct — do not "fix" it.** Java's `a(x,y,bl)` sets
+     `var15_15 = var3_3` for tiles 34/35 (`i.java:10484-10485`); real steps pass
+     `bl = false` (`i.java:8008`), so fire tiles block the player. Only the direction probe at
+     `i.java:8121` passes `true`. `try_move()`'s omission of `34/35/37/38` matches the original.
 2. **Red-snake movement re-check (optional).** The visual glitch is fixed. Chase/return-home
    matches Java `a(x,y,tx,ty,true)` (`12950-12999`) / `e(byte)` (`13005-13153`); when the only
    path cell is blocked the chase counter still drains (Java does the same).
