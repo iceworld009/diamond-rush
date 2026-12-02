@@ -1,13 +1,26 @@
 #!/usr/bin/env python3
 """Compare tick-by-tick state and 240x320 RGB frames between the original Java JAR and C99 port."""
 
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-JAR = Path("/home/bogdan/Projects/Diamond-rush decomp/Diamond Rush [240x320] (SonyEricsson K800i) (andrew-lviv.net).jar")
+
+
+def _find_jar():
+    if os.environ.get("DR_JAR"):
+        return Path(os.environ["DR_JAR"])
+    for cand in sorted((ROOT / "reference").glob("*.jar")):
+        return cand
+    for cand in sorted((ROOT.parent / "Diamond-rush decomp").glob("*.jar")):
+        return cand
+    return ROOT / "reference" / "DiamondRush.jar"
+
+
+JAR = _find_jar()
 
 LINE_RE = re.compile(
     r"T(\d+) pos=\((\d+),(\d+)\) aR=\s*(\d+) k=(\d+) (?:j=\d+ )?face=(\d+) turn=(\d+) anim=\s*(-?\d+)\(f=(-?\d+),t=(-?\d+)\) cam=\((\d+),(\d+)\)"

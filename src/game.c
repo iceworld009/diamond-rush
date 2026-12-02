@@ -309,7 +309,26 @@ static void save_checkpoint(struct dr_game *g)
     g->cp_mallet_level = g->mallet_level;
     g->cp_puzzle_zone = g->puzzle_zone;
     memcpy(g->cp_puzzle_rem, g->puzzle_rem, sizeof g->cp_puzzle_rem);
+    g->cp_fire_y = g->fire_y;
+    g->cp_fire_step = g->fire_step;
     g->has_checkpoint = 1;
+}
+
+/* i.java:2996-3000, 2630-2638: Angkor Room 5 rising-fire escape init */
+static void fire_escape_reset(struct dr_game *g)
+{
+    g->room_mode = 0;
+    g->fire_y = 0;
+    g->fire_step = 0;
+    if (g->cur_world != 0 || g->cur_room != 5)
+        return;
+    g->room_mode = 1;
+    g->fire_y = 816;
+    g->fire_step = 0;
+    dr_anim_init(&g->fire_wall_anim, &g->sp_fire_wall, 0, 0, NULL);
+    dr_anim_set(&g->fire_wall_anim, 2);
+    dr_anim_init(&g->fire_statue_anim, &g->sp_fire_statue, 0, 0, NULL);
+    dr_anim_set(&g->fire_statue_anim, 0);
 }
 
 /* i.java:3007-3020 / bx(): Angkor Wat boss arena init (w0.bin room 8) */
@@ -489,8 +508,18 @@ void dr_game_restore_checkpoint(struct dr_game *g)
     g->key_unlock_anim = 0;
     g->key_unlock_consumed = 0;
     g->pending_cp = 0;
+    g->burning = 0;
+    g->tut_star_arrow = 0;
     g->shake = 0;
     boss_reset(g);
+    if (g->room_mode == 1) {
+        g->fire_y = g->cp_fire_y;
+        g->fire_step = g->cp_fire_step;
+        if (g->fire_step < 3) {
+            dr_anim_set(&g->fire_statue_anim, 0);
+            dr_anim_set(&g->fire_wall_anim, 2);
+        }
+    }
     dr_anim_set(&g->player_anim, 1);
     snap_camera(g);
     if (g->cur_world == 0 && g->cur_room == 13) {
@@ -593,6 +622,9 @@ int dr_game_load_room(struct dr_game *g, int world, int room_idx)
     g->lock_gems = 0;
     g->seal_vanish = 0;
     g->tut_reset_mode = 0;
+    g->tut_star_arrow = 0;
+    g->tut_star_seen = 0;
+    g->burning = 0;
     g->cs_walk_started = 0;
     g->dialogue_id = -1;
     g->compass_dir = 4;
@@ -784,8 +816,13 @@ int dr_game_load_room(struct dr_game *g, int world, int room_idx)
     }
 
     boss_reset(g);
+    fire_escape_reset(g);
     dr_anim_init(&g->player_anim, &g->sp_player, 0, 0, NULL);
     dr_anim_set(&g->player_anim, 1); /* idle right */
+    if (g->sp_player_burn.n_anims > 0) {
+        dr_anim_init(&g->player_burn_anim, &g->sp_player_burn, 0, 0, NULL);
+        dr_anim_set(&g->player_burn_anim, 0);
+    }
     if (g->sp_trap_jet.n_anims > 0) {
         dr_anim_init(&g->trap_anim, &g->sp_trap_jet, 0, 0, NULL);
         dr_anim_set(&g->trap_anim, 0);
@@ -865,6 +902,7 @@ int dr_game_init(struct dr_game *g, const char *packs_dir)
     load_stage_map(packs_dir, "map_tibet.out", &g->stage_maps[2]);
 
     /* Optional generic sprites (best-effort) */
+    load_pack_sprite(packs_dir, "o.f", 1, &g->sp_player_burn);
     load_pack_sprite(packs_dir, "gen0.f", 2, &g->sp_keys);
     load_pack_sprite(packs_dir, "gen0.f", 3, &g->sp_crumble);
     load_pack_sprite(packs_dir, "gen0.f", 4, &g->sp_statue);
@@ -886,6 +924,9 @@ int dr_game_init(struct dr_game *g, const char *packs_dir)
     load_pack_sprite(packs_dir, "gen4.f", 1, &g->sp_yeti);
     load_pack_sprite(packs_dir, "b0.f", 0, &g->sp_boss);
     load_pack_sprite(packs_dir, "b0.f", 1, &g->sp_boss_extra);
+    load_pack_sprite(packs_dir, "mm0.f", 0, &g->sp_fire_wall);
+    load_pack_sprite(packs_dir, "mm0.f", 1, &g->sp_fire_statue);
+    load_pack_sprite(packs_dir, "mm0.f", 2, &g->sp_fire_spark);
 
     /* Load demo.f cutscene scripts & demoSpr.bin portrait sprites (c.java) */
     snprintf(path, sizeof path, "%s/demo.f", packs_dir);
@@ -949,6 +990,7 @@ void dr_game_free(struct dr_game *g)
     dr_sprite_free(&g->sp_hud);
     dr_sprite_free(&g->sp_ui);
     dr_sprite_free(&g->sp_player);
+    dr_sprite_free(&g->sp_player_burn);
     dr_sprite_free(&g->sp_exit);
     dr_sprite_free(&g->sp_gate);
     dr_sprite_free(&g->sp_diamond);
@@ -1000,6 +1042,9 @@ void dr_game_free(struct dr_game *g)
     dr_sprite_free(&g->sp_yeti);
     dr_sprite_free(&g->sp_boss);
     dr_sprite_free(&g->sp_boss_extra);
+    dr_sprite_free(&g->sp_fire_wall);
+    dr_sprite_free(&g->sp_fire_statue);
+    dr_sprite_free(&g->sp_fire_spark);
     memset(g, 0, sizeof *g);
 }
 
@@ -1024,6 +1069,38 @@ static void damage_player(struct dr_game *g, int dmg, uint64_t now_ms)
     } else {
         play_sfx(g, SFX_HURT, now_ms);
         g->invuln_ticks = 20;
+        dr_anim_set(&g->player_anim, 10);
+    }
+}
+
+/* 1:1 port of i.a(dmg, 64, dir) -> n(1000) (i.java:538-578, 6602-6605):
+ * Fire hazards switch the player sprite to o.f[1] (a[3], aS |= 0x4000). */
+static void burn_player(struct dr_game *g, int dmg, uint64_t now_ms)
+{
+    if (g->invuln_ticks > 0 || g->dead_ticks > 0)
+        return;
+    if (g->player_anim.anim == 40 || g->player_anim.anim == 48)
+        return;
+    g->hp -= dmg;
+    g->stage_hits++;
+    if (g->hp < 0)
+        g->hp = 0;
+    if (g->hp == 0) {
+        g->stage_retries++;
+        play_sfx(g, SFX_DEATH, now_ms);
+        g->dead_ticks = 20;
+    } else {
+        play_sfx(g, SFX_HURT, now_ms);
+        g->invuln_ticks = 20;
+    }
+    if (g->sp_player_burn.n_anims > 0) {
+        g->burning = 1;
+        g->player_burn_anim.anim = -1;
+        dr_anim_set(&g->player_burn_anim, 0);
+        g->move_dir = 0;
+        g->turning = 0;
+        g->pushing = 0;
+    } else {
         dr_anim_set(&g->player_anim, 10);
     }
 }
@@ -1360,6 +1437,20 @@ static int try_start_key_unlock(struct dr_game *g)
     return 0;
 }
 
+/* 1:1 port of i.b(x, y, kind) (i.java:10321-10329): flood-clear connected obj tiles */
+static void clear_connected_obj(struct dr_game *g, int x, int y, int kind)
+{
+    if (x < 0 || x >= g->width || y < 0 || y >= g->height)
+        return;
+    if ((g->obj[y][x] & 0xFF) != kind)
+        return;
+    g->obj[y][x] = -1;
+    clear_connected_obj(g, x - 1, y, kind);
+    clear_connected_obj(g, x + 1, y, kind);
+    clear_connected_obj(g, x, y - 1, kind);
+    clear_connected_obj(g, x, y + 1, kind);
+}
+
 /* 1:1 port of i.a(int dx, int dy, boolean probeOnly) */
 static int try_move(struct dr_game *g, int dir, uint64_t now_ms)
 {
@@ -1422,6 +1513,13 @@ static int try_move(struct dr_game *g, int dir, uint64_t now_ms)
                t != 50 && t != 51 && t != 52 && t != 53) {
         /* Other solid / unwalkable tiles (i.java:10490-10565) */
         return 0;
+    }
+
+    /* Angkor Room 5 rumble/fire-wall step trigger (i.java:10397-10402) */
+    if (okind == 1) {
+        g->shake = 120;
+        g->fire_step++;
+        clear_connected_obj(g, tx, ty, 1);
     }
 
     /* Checkpoint probe (exact match with src/checkpoint.c & i.java) */
@@ -1917,7 +2015,7 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                                     moved_this_tick[ny][nx] = 1;
                             }
                             if (g->px == nx && g->py == ny)
-                                damage_player(g, 1, now_ms);
+                                burn_player(g, 1, now_ms);
                         }
                     }
                 }
@@ -2004,7 +2102,7 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                                 moved_this_tick[ny][nx] = 1;
                                 wake_around(g, x, y);
                                 if (g->px == nx && g->py == ny)
-                                    damage_player(g, 1, now_ms);
+                                    burn_player(g, 1, now_ms);
                                 continue;
                             }
                         } else if (enemy_can_enter(g, x + wx, y + wy)) {
@@ -2019,7 +2117,7 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                             moved_this_tick[ny][nx] = 1;
                             wake_around(g, x, y);
                             if (g->px == nx && g->py == ny)
-                                damage_player(g, 1, now_ms);
+                                burn_player(g, 1, now_ms);
                             continue;
                         } else if (enemy_can_enter(g, x + fx, y + fy)) {
                             /* Continue straight along wall */
@@ -2034,7 +2132,7 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                                 moved_this_tick[ny][nx] = 1;
                                 wake_around(g, x, y);
                                 if (g->px == nx && g->py == ny)
-                                    damage_player(g, 1, now_ms);
+                                    burn_player(g, 1, now_ms);
                                 continue;
                             }
                         } else {
@@ -2045,7 +2143,7 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                     wake_around(g, x, y);
                 }
                 if (g->px == x && g->py == y)
-                    damage_player(g, 1, now_ms);
+                    burn_player(g, 1, now_ms);
                 if (g->offset[y][x] > 0) {
                     g->offset[y][x] = (int8_t)(g->offset[y][x] - 5);
                     if (g->offset[y][x] < 0) g->offset[y][x] = 0;
@@ -2085,7 +2183,7 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                     }
                 } else {
                     if (y > 0 && g->px == x && g->py == y - 1)
-                        damage_player(g, 1, now_ms);
+                        burn_player(g, 1, now_ms);
                 }
                 continue;
             }
@@ -2099,7 +2197,7 @@ static void tick_enemies(struct dr_game *g, uint64_t now_ms)
                 int j;
                 for (j = 0; j <= reach; ++j) {
                     if (g->px == x + j * step && g->py == y) {
-                        damage_player(g, 1, now_ms);
+                        burn_player(g, 1, now_ms);
                         break;
                     }
                 }
@@ -2405,6 +2503,60 @@ static int wrap_cs_text(const struct dr_sprite *font, const char *s, int slen,
     return n;
 }
 
+/* 1:1 port of i.bz() (i.java:10162-10215): Angkor Room 5 rising-fire shaft */
+static void tick_fire_escape(struct dr_game *g, uint64_t now_ms)
+{
+    if (g->room_mode != 1 || g->sp_fire_statue.n_anims <= 0 ||
+        g->sp_fire_wall.n_anims <= 0)
+        return;
+
+    /* Step 0 -> 1: boulder rests on floor button (18, 63) */
+    if (g->height > 63 && g->width > 18 &&
+        g->tiles[63][18] == 0 && g->offset[63][18] <= 0 && g->fire_step == 0) {
+        g->shake = 120;
+        g->fire_step++;
+    }
+
+    if (g->fire_step == 3) {
+        if (g->fire_statue_anim.anim == 0) {
+            dr_anim_set(&g->fire_statue_anim, 1);
+        } else if (g->fire_statue_anim.anim == 1 &&
+                   dr_anim_is_done(&g->fire_statue_anim)) {
+            dr_anim_set(&g->fire_statue_anim, 2);
+            if (g->py == g->height - 4)
+                g->fire_y = 817;
+        }
+    } else if (g->fire_statue_anim.anim != 0) {
+        dr_anim_set(&g->fire_statue_anim, 0);
+    }
+
+    dr_anim_update(&g->fire_statue_anim);
+
+    if (g->fire_statue_anim.anim == 2) {
+        dr_anim_update(&g->fire_wall_anim);
+        if (g->shake <= 10)
+            g->shake = 60;
+        if (g->fire_wall_anim.anim == 0) {
+            if ((g->dialogue_id < 0 || g->fire_y < 46) && g->fire_y < 1704) {
+                int min_y = g->height * DR_TILE_PX - (g->cam_y + DR_VIEW_H);
+                g->fire_y++;
+                if (g->fire_y < min_y)
+                    g->fire_y = min_y;
+                if (g->fire_y > 1704)
+                    g->fire_y = 1704;
+            }
+            if (g->height * DR_TILE_PX - g->fire_y <= g->py * DR_TILE_PX + 18 &&
+                g->px < 17) {
+                g->invuln_ticks = 0;
+                burn_player(g, g->hp > 0 ? g->hp : g->max_hp, now_ms);
+                return;
+            }
+        } else if (dr_anim_is_done(&g->fire_wall_anim)) {
+            dr_anim_set(&g->fire_wall_anim, 0);
+        }
+    }
+}
+
 static void finish_cutscene(struct dr_game *g, uint64_t now_ms)
 {
     int done_id = g->dialogue_id;
@@ -2418,7 +2570,9 @@ static void finish_cutscene(struct dr_game *g, uint64_t now_ms)
     g->turning = 0;
     g->pushing = 0;
     g->push_timer = 6;
-    g->shake = 0;
+    g->burning = 0;
+    if (!(g->room_mode == 1 && g->fire_step >= 3))
+        g->shake = 0;
     dr_anim_set(&g->player_anim, d - 1);
     snap_camera(g);
     /* i.java:7973-7984 (bE() case 4): freeze the view until the next move. */
@@ -2479,6 +2633,21 @@ static void tick_cutscene(struct dr_game *g, uint64_t now_ms)
                 g->px = 48;
                 g->py = 5;
                 g->move_off = 0;
+            }
+        } else if (g->cur_world == 0 && g->cur_room == 5 && g->dialogue_id == 3) {
+            /* Skipping SID 3 completes the step onto y=36 and starts the fire wall */
+            if (g->py == 37) {
+                g->py = 36;
+                g->move_off = 0;
+                if ((g->obj[36][g->px] & 0xFF) == 1) {
+                    g->fire_step++;
+                    clear_connected_obj(g, g->px, 36, 1);
+                }
+            }
+            if (g->fire_step >= 3) {
+                dr_anim_set(&g->fire_statue_anim, 2);
+                dr_anim_set(&g->fire_wall_anim, 0);
+                g->shake = 60;
             }
         }
         finish_cutscene(g, now_ms);
@@ -2684,6 +2853,7 @@ static void tick_cutscene(struct dr_game *g, uint64_t now_ms)
             finish_cutscene(g, now_ms);
     }
 
+    tick_fire_escape(g, now_ms);
     tick_chests(g, now_ms);
     tick_physics(g, now_ms);
     update_gates(g, now_ms);
@@ -3035,7 +3205,7 @@ static void tick_angkor_boss(struct dr_game *g, uint64_t now_ms)
             g->boss_breath_on = 0;
         } else if (!g->boss_hit_player && g->py == 4 &&
                    g->px >= gx - 3 && g->px <= gx + 4) {
-            damage_player(g, 1, now_ms);
+            burn_player(g, 1, now_ms);
             g->boss_hit_player = 1;
         }
         break;
@@ -3131,7 +3301,12 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
     /* Death sequence */
     if (g->dead_ticks > 0) {
         g->dead_ticks--;
-        dr_anim_update(&g->player_anim);
+        if (g->burning && g->sp_player_burn.n_anims > 0) {
+            if (!dr_anim_is_done(&g->player_burn_anim))
+                dr_anim_update(&g->player_burn_anim);
+        } else {
+            dr_anim_update(&g->player_anim);
+        }
         if (g->dead_ticks == 0) {
             g->lives--;
             if (g->lives >= 0) {
@@ -3151,6 +3326,11 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
         return;
     }
 
+    if (g->room_mode == 1 && !g->exiting && g->puzzle_cam_state == 0) {
+        tick_fire_escape(g, now_ms);
+        if (g->dead_ticks > 0)
+            return;
+    }
     if (g->boss_mode == 4 && !g->exiting && g->puzzle_cam_state == 0)
         tick_angkor_boss(g, now_ms);
 
@@ -3267,6 +3447,35 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
      *    per tile: 18 -> 12 -> 6 -> 0).
      * 4. Walk animation (`4..7`) is NOT reset to idle on `move_off == 0`; it
      *    only switches to idle (`0..3`) when `move_dir == 0` (stopped). */
+    /* Tutorial Room 13 forced-* arrow prompt at (46, 7) (bA() 10226-10229) */
+    if (g->cur_world == 0 && g->cur_room == 13 &&
+        !g->tut_star_seen && g->move_off <= 0 && g->px == 46 && g->py == 7) {
+        g->tut_star_arrow = 1;
+        g->tut_star_seen = 1;
+    }
+
+    /* Fire-burn animation (o.f[1] a[3], i.java:8074, 8718-8732) */
+    if (g->burning) {
+        if (g->move_off > 0) {
+            g->move_off -= 6;
+            if (g->move_off < 0) g->move_off = 0;
+        }
+        if (dr_anim_is_done(&g->player_burn_anim)) {
+            int d = (g->facing_dir >= 1 && g->facing_dir <= 4) ? g->facing_dir : 2;
+            g->burning = 0;
+            dr_anim_set(&g->player_anim, d - 1);
+        } else {
+            dr_anim_update(&g->player_burn_anim);
+        }
+        tick_chests(g, now_ms);
+        tick_physics(g, now_ms);
+        tick_enemies(g, now_ms);
+        update_gates(g, now_ms);
+        update_compass(g);
+        update_camera(g);
+        return;
+    }
+
     /* Key-in-lock animation (i.java:8942-8962):
      * aframe 0 (10 ticks): hold key overhead (y - 12);
      * aframe 1 (7 ticks): reach left (17) or right (18) into lock, spend key,
@@ -3586,9 +3795,21 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
             g->obj[g->py][g->px] = -1;
         } else if (pok == 0 && g->dialogue_id < 0 && g->move_off <= 0) {
             int sid = (po >> 8) & 0xFF;
+            int cx, cy;
             g->obj[g->py][g->px] = -1;
-            if (sid != 10)
-                g->cp_obj[g->py][g->px] = -1;
+            if (sid != 10) {
+                /* Each script c[j] plays at most once per room load (i.java:7943) */
+                for (cy = 0; cy < g->height; ++cy) {
+                    for (cx = 0; cx < g->width; ++cx) {
+                        if ((g->obj[cy][cx] & 0xFF) == 0 &&
+                            ((g->obj[cy][cx] >> 8) & 0xFF) == sid)
+                            g->obj[cy][cx] = -1;
+                        if ((g->cp_obj[cy][cx] & 0xFF) == 0 &&
+                            ((g->cp_obj[cy][cx] >> 8) & 0xFF) == sid)
+                            g->cp_obj[cy][cx] = -1;
+                    }
+                }
+            }
             if (g->cur_world == 0 && g->cur_room == 13 && (sid == 13 || sid == 16))
                 g->tut_reset_mode = sid;
             if (!start_cutscene(g, sid) &&
@@ -4000,8 +4221,11 @@ static void render_world(struct dr_game *g)
     int cam_y = g->cam_y;
     int x0, y0, x1, y1, x, y, i;
 
-    if (g->shake > 0 && g->dialogue_id < 0)
+    if (g->shake > 0 && g->dialogue_id < 0) {
         shake_y = (int)((g->shake * g->frame) % ((g->shake >> 1) + 1)) % 12;
+        if (shake_y > cam_y)
+            shake_y = cam_y;
+    }
     cam_y -= shake_y;
 
     dr_fb_set_clip(fb, 0, DR_VIEW_Y, DR_FB_W, DR_VIEW_H);
@@ -4359,10 +4583,26 @@ static void render_world(struct dr_game *g)
     /* Pass 2: Player (i.az()) + overhead chest celebration item */
     if (!g->seal_vanish && (g->invuln_ticks == 0 || ((g->frame >> 1) & 1) == 0)) {
         int dir = g->turning ? 0 : g->move_dir;
-        g->player_anim.x = g->px * DR_TILE_PX + DIR_G[dir] * g->move_off - cam_x;
-        g->player_anim.y = g->py * DR_TILE_PX + DIR_G[dir + 8] * g->move_off - cam_y + DR_VIEW_Y;
-        dr_anim_apply_delta(&g->player_anim);
-        dr_anim_draw(&g->player_anim, fb);
+        struct dr_anim *pa =
+            (g->burning && g->sp_player_burn.n_anims > 0) ? &g->player_burn_anim
+                                                          : &g->player_anim;
+        pa->x = g->px * DR_TILE_PX + DIR_G[dir] * g->move_off - cam_x;
+        pa->y = g->py * DR_TILE_PX + DIR_G[dir + 8] * g->move_off - cam_y + DR_VIEW_Y;
+        dr_anim_apply_delta(pa);
+        dr_anim_draw(pa, fb);
+        g->player_anim.x = pa->x;
+        g->player_anim.y = pa->y;
+    }
+    /* Tutorial Room 13 overhead arrow prompt (ax() i.java:5590-5594) */
+    if (g->tut_star_arrow && g->dialogue_id < 0 && g->sp_arrow.n_anims > 0) {
+        int dir = g->turning ? 0 : g->move_dir;
+        int ax = g->px * DR_TILE_PX + DIR_G[dir] * g->move_off - cam_x;
+        int ay = g->py * DR_TILE_PX + DIR_G[dir + 8] * g->move_off - cam_y + DR_VIEW_Y;
+        dr_sprite_draw_aframe(&g->sp_arrow, fb, 0,
+                              (int)((g->frame >> 1) & 3u), ax, ay - DR_TILE_PX, 0);
+    }
+    if (!g->seal_vanish && !g->burning &&
+        (g->invuln_ticks == 0 || ((g->frame >> 1) & 1) == 0)) {
 
         if (g->pickup_tile >= 0 &&
             (((g->player_anim.anim == 40 || g->player_anim.anim == 48) &&
@@ -4424,6 +4664,70 @@ static void render_world(struct dr_game *g)
             }
             if (g->pickup_count > 0)
                 draw_hud_number(&g->sp_hud, fb, ix + 24, iy + 14, g->pickup_count);
+        }
+    }
+
+    /* Pass 2b: Angkor Room 5 rising fire wall, collapsing pillars, falling embers,
+     * and flashing warning border (i.java av()/aw()/ay() 5537-5602) */
+    if (g->room_mode == 1) {
+        int unshaken_y = cam_y + shake_y;
+        int n3 = g->height * DR_TILE_PX - g->fire_y - cam_y;
+        int n4 = 168 - cam_x;
+        int n = n4;
+        int n5 = n + DR_FB_W;
+        while (n <= -DR_TILE_PX)
+            n += DR_TILE_PX;
+
+        if (unshaken_y < 1008 && unshaken_y > 592 && g->sp_fire_statue.n_anims > 0) {
+            g->fire_statue_anim.flags = 0;
+            g->fire_statue_anim.x = 240 - cam_x;
+            g->fire_statue_anim.y = 1008 - cam_y + DR_VIEW_Y;
+            dr_anim_apply_delta(&g->fire_statue_anim);
+            dr_anim_draw(&g->fire_statue_anim, fb);
+
+            g->fire_statue_anim.flags = 1;
+            g->fire_statue_anim.x = 336 - cam_x;
+            g->fire_statue_anim.y = 1008 - cam_y + DR_VIEW_Y;
+            dr_anim_apply_delta(&g->fire_statue_anim);
+            dr_anim_draw(&g->fire_statue_anim, fb);
+        }
+
+        if (g->shake > 10 && g->sp_fire_spark.n_modules >= 2) {
+            int j;
+            for (j = 3; j < 13; j += 2) {
+                uint32_t step = (uint32_t)(10 * (2 * j / 5 + 1));
+                int sx = (int)(((step + g->frame / step) * (uint32_t)j) % 240u);
+                int sy = (int)(((320u / step) * g->frame) % 320u) + DR_VIEW_Y;
+                dr_sprite_draw_module(&g->sp_fire_spark, fb, j & 1, sx, sy, 0);
+            }
+        }
+
+        if (g->fire_y > 816 && g->sp_fire_wall.n_anims > 1) {
+            int j, k;
+            for (j = n3 + 20; j < 320; j += DR_TILE_PX) {
+                for (k = n; k < n5; k += DR_TILE_PX) {
+                    int af = ((int)(g->frame >> 1) + k + j) & 1;
+                    dr_sprite_draw_aframe(&g->sp_fire_wall, fb, 1, af,
+                                          k, j + DR_VIEW_Y, 0);
+                }
+            }
+        }
+
+        if (g->fire_statue_anim.anim == 2 && g->sp_fire_wall.n_anims > 0) {
+            int pulse = (int)((g->frame << 3) % 160u);
+            int green = (((g->frame / 160u) & 1u) == 0) ? (160 - pulse) : pulse;
+            uint32_t bcol = (255u << 16) | ((uint32_t)green << 8);
+
+            g->fire_wall_anim.flags = 0;
+            g->fire_wall_anim.x = n4 + 120;
+            g->fire_wall_anim.y = n3 + DR_VIEW_Y;
+            dr_anim_apply_delta(&g->fire_wall_anim);
+            dr_anim_draw(&g->fire_wall_anim, fb);
+
+            g->fire_wall_anim.flags = 1;
+            dr_anim_draw(&g->fire_wall_anim, fb);
+
+            dr_fb_draw_rect(fb, 0, DR_VIEW_Y, 239, 319, bcol);
         }
     }
 

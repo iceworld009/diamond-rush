@@ -104,7 +104,8 @@ struct dr_game {
     struct dr_sprite sp_font;        /* ui.f[1] (a[41]) */
     struct dr_sprite sp_hud;         /* ui.f[2] (a[0]) */
     struct dr_sprite sp_ui;          /* ui.f[3] (a[18]) */
-    struct dr_sprite sp_player;      /* o.f[0] */
+    struct dr_sprite sp_player;      /* o.f[0] (a[0]) */
+    struct dr_sprite sp_player_burn; /* o.f[1] (a[3], burned/flaming explorer) */
     struct dr_sprite sp_exit;        /* cm.f[0] */
     struct dr_sprite sp_gate;        /* cm.f[1] (a[56]) */
     struct dr_sprite sp_diamond;     /* cm.f[2] (a[59]) */
@@ -161,6 +162,9 @@ struct dr_game {
     struct dr_sprite sp_yeti;        /* gen4.f[1] (a[38], Tibet tile 49) */
     struct dr_sprite sp_boss;        /* b0.f[0] (a[5], Angkor Great Anaconda boss) */
     struct dr_sprite sp_boss_extra;  /* b0.f[1] (a[40], Angkor boss pit/hole overlay) */
+    struct dr_sprite sp_fire_wall;   /* mm0.f[0] (a[1], Angkor Room 5 rising fire wall) */
+    struct dr_sprite sp_fire_statue; /* mm0.f[1] (a[2], Angkor Room 5 collapsing pillars) */
+    struct dr_sprite sp_fire_spark;  /* mm0.f[2] (a[27], Angkor Room 5 falling embers) */
 
     /* Active room grid (1:1 with i.java) */
     int width, height;               /* av, aw */
@@ -181,10 +185,13 @@ struct dr_game {
     int cp_mallet_level;
     int cp_puzzle_zone;
     int8_t cp_puzzle_rem[32];
+    int cp_fire_y, cp_fire_step;     /* cb, ca: Angkor Room 5 fire checkpoint state */
 
     /* Player state */
     struct dr_anim player_anim;      /* g[] a[0] */
+    struct dr_anim player_burn_anim; /* g[] a[3] (o.f[1] fire-burn animation) */
     struct dr_anim trap_anim;        /* g[] a[4] (wall flame/dart jet) */
+    int burning;                     /* aS & 0x4000: playing fire-burn anim */
     int px, py;                      /* aP, aQ */
     int move_off;                    /* aR (18..0, -6/tick) */
     int move_dir;                    /* bQ (1=U, 2=R, 3=D, 4=L) */
@@ -249,6 +256,13 @@ struct dr_game {
     int boss_block_x, boss_block_y;  /* B, C: temporary tile 50 body hitbox */
     struct dr_anim boss_anim;        /* a[5]: b0.f[0] boss sprite instance */
     struct dr_anim boss_breath_anim; /* a[4]: gen1.f[0] breath sprite instance */
+
+    /* Angkor Room 5 rising-fire escape (w0.bin Room 5, i==1, bz()/av()/aw()/ay()) */
+    int room_mode;                   /* i: 1 = Angkor Room 5 rising-fire shaft */
+    int fire_y;                      /* aa: fire height from bottom (816..1704 px) */
+    int fire_step;                   /* ab: 0..3 rumble/trigger progression */
+    struct dr_anim fire_wall_anim;   /* a[1]: mm0.f[0] rising flame crest */
+    struct dr_anim fire_statue_anim; /* a[2]: mm0.f[1] twin collapsing pillars */
     int has_compass;                 /* i.n (enabled by tile 42 Compass chest) */
     int compass_dir;                 /* i.ac (0..15 needle direction) */
     int cp_coords[16][2];            /* i.k[id*2..+1] */
@@ -262,6 +276,7 @@ struct dr_game {
     int lock_x, lock_y, lock_gems;   /* Q, R, P (tile 12 diamond lock door) */
     int seal_vanish;                 /* Room 13 seal vanish flag */
     int tut_reset_mode;              /* 13 or 16 in Room 13 forced-reset tutorial */
+    int tut_star_arrow, tut_star_seen; /* i.r, i.q: Room 13 (46,7) overhead arrow */
     int cs_walk_started;             /* tracks op 10 move/push start */
     int dialogue_id;                 /* active dialogue/cutscene script (-1=none) */
     int cs_step, cs_nsteps, cs_tick; /* c.java step index, count, step tick b */

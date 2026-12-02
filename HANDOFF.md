@@ -25,41 +25,14 @@ render/stun fix in `src/game.c` (see below). Pushed to `origin/main`.
 
 ### Open items (priority order for the next machine)
 
-1. **Spreading-fire escape level = `w0.bin` room 5 (`cur_world==0 && cur_room==5`), 30×75
-   vertical shaft. NOT implemented in the port.** This is *not* the tile-44 chain (those are
-   Tibet/W2); it is a scripted room **mode 1** escape with a rising fire wall and an auto-scrolling
-   camera. The port currently loads W0R5 as an ordinary room (no scroll, no fire).
-   - **Room init** (`M()`, `i.java:2996-3001`): `if (ap==0 && aq==5) { i=1; aa=816; ab=0; }`.
-     `i` is the room mode; mode 1 ticks `bz()` (`i.java:10162-10216`). The port has no mode field.
-   - **Actors** `a[1]` and `a[2]` are `ASpriteInstance`s (`g.class`, created at `i.java:2631-2632`).
-     `a[2]` = the fire wall/flames; `a[1]` = the rising ember grid. The port has no `a[0..5]`
-     actor system (the Angkor boss used custom state instead).
-   - **`bz()`** (`i.java:10162-10216`): triggers on `a[18][63]`; animates `a[2]` 0→1→2; once
-     `a[2].f==2 && a[1].f==0`, auto-scrolls `this.aa` upward (clamped to
-     `aw*24-(as+320-80)` and ≤1704); when `aw*24-aa <= aQ*24+18 && aP<17`, calls
-     `a(i[8], 64, 1)` (death/restart). `bj` drives screen shake (`aw()` fire particles).
-   - **Fire wall render** `av()` (`i.java:5537-5580`): draws `a[2]` at `(240-ar, 1008-as)` and
-     `(336-ar, 1008-as)` while `as+bk` is in `(592,1008)`; `a[1]` ember grid when `aa>=816`;
-     `aw()` (`5581`) draws flickering fire particles; `ay()` (`5596`) draws a red flashing border.
-   - **Fire line render** `Y()` (`i.java:4551-4620`): horizontal fire lines from the class-`b`
-     effect grid `e[]`, using the `a[2]` sprite. The port has **no class-`b` effect grid** yet.
-   - **Player-on-fire** `ax()` (`i.java:5590`): draws `a[15]` flame above the player while `this.r`.
-   - Suggested approach: add a `room_mode` field + `tick_fire_escape()` + a minimal fire-wall
-     renderer (rising band + flicker) gated to W0R5, then port `bz()`/`av()`/`aw()` faithfully.
-     Keep the effect-grid `e[]` as a follow-up if the wall alone is not enough.
-   - Separate, lower-priority: the Tibet fire tiles `44/45/46/48` (W2) use `bK()` (12455),
-     `aL()` (6211), `bJ()` (12254); tick dispatch `i.java:11857-11865`, render `4094-4110`.
-     Tiles 34/35/37/38 in W1 (Bavaria) are also unimplemented.
-2. **Player burn when hit by fire (low priority, requested).** Damage helper
-   `a(int,int,int)` (`i.java:538-600`) sets `aS` anim bits + `C(5)` (SFX_HURT). The scripted
-   "on fire" flame is `this.r`, drawn by `ax()` (`i.java:5590`) above the player, set in `bA()`
-   when the player reaches tile `(46,7)` and cleared at `i.java:14048`. Decide whether "hit by a
-   fire enemy" = fireball `tile 11` or fire `tile 44` should set the burn state.
-3. **Four approved regression tests still missing from `tests/game.c`:**
-   - foreground vine (`obj >= 80`) contributes pixels and draws over the player;
-   - chest SFX 3 (open) then SFX 4 (reward), plus SFX 3 preempting a live SFX 4;
-   - key-unlock anim 17/18 frame-0 overhead key pixel check + rendered PPM/PNG;
-   - diagonal gem roll onto a cleared side cell.
+1. **[DONE — Angkor Room 5 (`w0.bin` room 5, `30×75`) rising-fire escape (`room_mode == 1`)]:**
+   - Loaded `mm0.f[0..2]` (`sp_fire_wall`, `sp_fire_statue`, `sp_fire_spark`), added `room_mode`, `fire_y` (`816..1704`), `fire_step` (`0..3`), and checkpoint `cp_fire_y` / `cp_fire_step` save/restore.
+   - Ported `b(x,y,1)` connected `obj == 1` flood-clear (`y = 53` and `y = 36` strips), `bz()` (`tick_fire_escape()` in `src/game.c`, running during `SID 3` cutscene too while holding `fire_y` rise until `dialogue_id < 0`), and `av()`/`aw()`/`ay()` in `render_world()` (twin flaming brazier pillars collapsing at `(240, 1008)` & `(336, 1008)`, falling debris sparks when `shake > 10`, rising flame crest + tiling lava body, and pulsing orange-red viewport border).
+   - Covered by an end-to-end test in `tests/game.c` and visually verified across intact pillars, `SID 3` collapse, and mid-shaft fire chase.
+2. **[DONE — Player fire-burn animation (`o.f[1]` `a[3]`) + Room 13 `(46,7)` arrow (`ax()`)]:**
+   - Loaded `o.f[1]` (`sp_player_burn`, 7-aframe / 16-tick flaming explorer animation) and wired `burn_player()` (`i.java:538-578` `n2 == 64 -> n(1000)`) across all fire hazards: wall-crawling fireballs (`tile 11`), wall flame jets (`tiles 22/23`), gunpowder bombs (`tile 36`), crumbling explosions (`tile 54`), the Great Anaconda's fire breath (`state 11`), and the Stage 6 (`Room 5`) rising fire wall. Also wired `ax()` (`Room 13` `(46, 7)` overhead arrow prompt).
+3. **[DONE — All four remaining regression tests + visual key/burn checks (`tests/game.c`)]:**
+   - Added regression assertions for: (a) `o.f[1]` fire-burn trigger & recovery, (b) foreground vines (`obj >= 80`) contributing pixels and rendering on top of the player, (c) consecutive chest `SFX 3 -> SFX 4`, `SFX 3` preempting a live `SFX 4`, and `dr_audio_render()` releasing `current_id` at `end_tick`, (d) both right (`anim 18`) and left (`anim 17`) key-unlock frame-0 overhead key pixel checks + frame-1 key consumption, spinning keyhole (`0x20000`), and gate opening (visually verified in rendered PNGs), and (e) diagonal gem roll waking and tipping into a cleared side cell when a blocking tile shatters.
 4. **Red-snake movement re-check (optional).** The visual glitch is fixed. The chase/return-home
    movement matches Java `a(x,y,tx,ty,true)` (`i.java:12950-12999`) and `e(byte)`
    (`i.java:13005-13153`); when the only path cell is blocked the chase counter still drains
@@ -157,7 +130,7 @@ python3 tools/check_parity.py        # runs both sides
 
 ## Decompiled JAR map (for continuing the 1:1 port)
 
-- Reference JAR: `reference/DiamondRush_s40v3a-N6280.jar` (Gameloft v1.2.0, Nokia 6280, SHA-256 `49699e4d931681e180991a72eaa8cc78bd68b583ab78fe97b827b5c82e4eab77`). The decompiled source used as behavioural ground truth lives at `/home/bogdan/Projects/Diamond-rush decomp/source code/i.java`.
+- Reference JAR: `reference/DiamondRush_s40v3a-N6280.jar` (Gameloft v1.2.0, Nokia 6280, SHA-256 `49699e4d931681e180991a72eaa8cc78bd68b583ab78fe97b827b5c82e4eab77`, gitignored locally).
 - Classes:
   - `GloftDIRU.class` (89 lines): MIDlet entry point, creates `i`.
   - `a.class` (2,469 lines): `ASprite` — **ported to `src/sprite.c`**.

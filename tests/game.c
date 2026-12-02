@@ -481,6 +481,223 @@ int main(int argc, char **argv)
     tick_n(g, 200, 0);
     assert(g->state == DR_STATE_WORLD_SELECT && g->select_world == 2);
 
+    /* Angkor Room 5 (w0.bin room 5, 30x75) rising-fire escape end-to-end */
+    assert(dr_game_load_room(g, 0, 5));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    assert(g->room_mode == 1 && g->fire_y == 816 && g->fire_step == 0);
+    assert(g->sp_fire_wall.n_anims == 3 && g->sp_fire_statue.n_anims == 3);
+    /* Step 0 -> 1: boulder rests on floor button (18, 63) */
+    g->tiles[63][18] = 0; g->offset[63][18] = 0;
+    tick_n(g, 1, 0);
+    assert(g->fire_step == 1 && g->shake > 100);
+    /* Step 1 -> 2: step onto obj==1 strip at y=53 (flood-clears x=18..22) */
+    g->px = 20; g->py = 54; g->facing_dir = 1; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 4, DR_KEY_UP);
+    tick_n(g, 1, 0);
+    assert(g->py == 53 && g->fire_step == 2);
+    assert((g->obj[53][18] & 0xFF) == 0xFF && (g->obj[53][22] & 0xFF) == 0xFF);
+    /* Reach Checkpoint 1 at (19, 41) */
+    g->px = 20; g->py = 41; g->facing_dir = 4; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 4, DR_KEY_LEFT);
+    tick_n(g, 1, 0);
+    assert(g->cp_x == 19 && g->cp_y == 41 && g->cp_fire_step == 2 && g->cp_fire_y == 816);
+    /* Step onto (14, 37) -> SID 3 walks UP to (14, 36), collapses pillars, starts rising fire! */
+    g->px = 14; g->py = 37; g->facing_dir = 1; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 1, 0);
+    assert(g->dialogue_id == 3);
+    tick_n(g, 95, 0);
+    assert(g->dialogue_id == -1);
+    assert(g->py == 36 && g->fire_step == 3);
+    assert(g->fire_statue_anim.anim == 2 && g->fire_wall_anim.anim == 0);
+    assert(g->fire_y > 816 && g->shake > 10);
+    /* Stay in shaft (px < 17) -> rising fire catches player, dies & restores Checkpoint 1 */
+    g->lives = 5;
+    tick_n(g, 160, 0);
+    assert(g->px == 19 && g->py == 41 && g->fire_step == 2 && g->fire_y == 816);
+    /* Second attempt: climb past y=36 (no SID 3 replay) and escape to top corridor (px >= 17) */
+    g->px = 14; g->py = 37; g->facing_dir = 1; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 4, DR_KEY_UP);
+    assert(g->dialogue_id == -1 && g->py == 36 && g->fire_step == 3);
+    g->px = 18; g->py = 5; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 1000, 0);
+    assert(g->fire_y == 1704 && g->hp > 0);
+
+    /* Regression: player fire-burn animation (o.f[1] a[3]) triggers on fire hit */
+    assert(dr_game_load_room(g, 0, 6));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    assert(g->sp_player_burn.n_anims == 1);
+    g->hp = 4; g->invuln_ticks = 0;
+    /* Place player onto fireball at (7, 31) */
+    g->px = 7; g->py = 31; g->move_off = 0; g->move_dir = 0;
+    tick_n(g, 1, 0);
+    assert(g->hp == 3 && g->burning == 1 && g->player_burn_anim.anim == 0);
+    g->px = 9; g->py = 32;
+    tick_n(g, 18, 0);
+    assert(g->burning == 0);
+
+    /* Regression 1: foreground vine (obj >= 80) contributes pixels & draws OVER player */
+    assert(dr_game_load_room(g, 0, 4));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    {
+        uint32_t bg_px[24 * 24], pl_px[24 * 24], vn_px[24 * 24];
+        int rx, ry, vine_diff = 0, over_player_diff = 0;
+        g->px = 5; g->py = 5; g->move_off = 0; g->move_dir = 0; g->invuln_ticks = 0;
+        g->tiles[5][5] = -1; g->obj[5][5] = -1;
+        g->cam_x = g->cam_tx = 0; g->cam_y = g->cam_ty = 0;
+        g->seal_vanish = 1;
+        dr_game_render(g);
+        for (ry = 0; ry < 24; ++ry)
+            for (rx = 0; rx < 24; ++rx)
+                bg_px[ry * 24 + rx] = g->fb.pixels[(DR_VIEW_Y + 5 * 24 + ry) * DR_FB_W + 5 * 24 + rx];
+        g->seal_vanish = 0;
+        dr_game_render(g);
+        for (ry = 0; ry < 24; ++ry)
+            for (rx = 0; rx < 24; ++rx)
+                pl_px[ry * 24 + rx] = g->fb.pixels[(DR_VIEW_Y + 5 * 24 + ry) * DR_FB_W + 5 * 24 + rx];
+        g->obj[5][5] = 118; /* foreground vine cover frame 38 */
+        dr_game_render(g);
+        for (ry = 0; ry < 24; ++ry)
+            for (rx = 0; rx < 24; ++rx) {
+                vn_px[ry * 24 + rx] = g->fb.pixels[(DR_VIEW_Y + 5 * 24 + ry) * DR_FB_W + 5 * 24 + rx];
+                if (vn_px[ry * 24 + rx] != bg_px[ry * 24 + rx]) vine_diff++;
+                if (vn_px[ry * 24 + rx] != pl_px[ry * 24 + rx]) over_player_diff++;
+            }
+        assert(vine_diff > 50);
+        assert(over_player_diff > 20);
+    }
+
+    /* Regression 2: consecutive chest SFX (3 -> 4, preemption by next chest, & end_tick release) */
+    assert(dr_game_load_room(g, 0, 3));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    dr_audio_set_enabled(&g->audio, 1);
+    dr_audio_stop(&g->audio);
+    {
+        int16_t pcm[4096];
+        int loops, xx, yy;
+        for (yy = 2; yy <= 8; ++yy)
+            for (xx = 2; xx <= 9; ++xx) {
+                g->tiles[yy][xx] = -1; g->obj[yy][xx] = -1;
+                g->flags[yy][xx] = 0; g->offset[yy][xx] = 0; g->wake[yy][xx] = 0;
+            }
+        g->tiles[5][5] = 41; g->flags[5][5] = 5; g->obj[5][5] = 33;
+        g->tiles[5][6] = 41; g->flags[5][6] = 5; g->obj[5][6] = 33;
+        g->px = 5; g->py = 5; g->move_off = 0; g->move_dir = 0;
+        g->last_chest_ms = 0;
+        tick_n(g, 1, 0);
+        assert(g->audio.current_id == 3); /* SFX_CHEST_OPEN */
+        for (loops = 0; loops < 80 && g->player_anim.frame < 12; ++loops)
+            tick_n(g, 1, 0);
+        tick_n(g, 1, 0);
+        assert(g->audio.current_id == 4); /* SFX_CHEST_REWARD (prio 30) */
+        /* Finish Chest 1 celebration while SFX 4 is still active, then step onto Chest 2 */
+        for (loops = 0; loops < 80 && g->player_anim.anim >= 4; ++loops)
+            tick_n(g, 1, 0);
+        assert(g->player_anim.anim < 4);
+        assert(g->audio.current_id == 4);
+        g->px = 6; g->py = 5; g->move_off = 0; g->move_dir = 0;
+        tick_n(g, 1, 0);
+        /* Chest 2 MUST preempt lingering SFX 4 instead of being muted! */
+        assert(g->audio.current_id == 3);
+        /* Render audio past MIDI end_tick -> releases current_id/current_prio */
+        for (loops = 0; loops < 120 && g->audio.current_id != -1; ++loops)
+            dr_audio_render(&g->audio, pcm, 2048);
+        assert(g->audio.current_id == -1 && g->audio.current_prio == 0);
+    }
+
+    /* Regression 3: key-unlock anim 18 (right) & anim 17 (left) overhead key + spinning lock */
+    assert(dr_game_load_room(g, 0, 2));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    {
+        int xx, yy, diff_r = 0, diff_l = 0;
+        uint32_t snap[24 * 36];
+        for (yy = 3; yy <= 8; ++yy)
+            for (xx = 2; xx <= 9; ++xx) {
+                g->tiles[yy][xx] = -1; g->obj[yy][xx] = -1;
+                g->flags[yy][xx] = 0; g->offset[yy][xx] = 0;
+            }
+        /* Lock at (5,5) id=2 (red lock obj 9), closed gate at (8,5) id=2 req=1 */
+        g->tiles[5][5] = 31;
+        g->obj[5][5] = (2 << 8) | 9;
+        g->obj[5][8] = (((2 << 8) | 1) << 8) | 7;
+        g->rkeys = 1;
+        g->px = 4; g->py = 5; g->facing_dir = 2; g->move_off = 0; g->move_dir = 0;
+        g->cam_x = g->cam_tx = 0; g->cam_y = g->cam_ty = 0;
+        tick_n(g, 1, 0);
+        assert(g->key_unlock_anim == 18 && g->player_anim.frame == 0 && g->rkeys == 1);
+        /* Verify overhead key at frame 0 contributes pixels above player */
+        dr_game_render(g);
+        for (yy = 0; yy < 36; ++yy)
+            for (xx = 0; xx < 24; ++xx)
+                snap[yy * 24 + xx] = g->fb.pixels[(DR_VIEW_Y + 4 * 24 + yy) * DR_FB_W + 4 * 24 + xx];
+        g->pickup_tile = -1;
+        dr_game_render(g);
+        for (yy = 0; yy < 36; ++yy)
+            for (xx = 0; xx < 24; ++xx)
+                if (snap[yy * 24 + xx] != g->fb.pixels[(DR_VIEW_Y + 4 * 24 + yy) * DR_FB_W + 4 * 24 + xx])
+                    diff_r++;
+        g->pickup_tile = 4;
+        assert(diff_r > 15);
+        /* Advance to frame 1 -> key spent, lock 0x10000 + spinning 0x20000, gate opening */
+        tick_n(g, 11, 0);
+        assert(g->rkeys == 0 && (g->obj[5][5] & 0x10000) != 0 && (g->obj[5][5] & 0x20000) != 0);
+        tick_n(g, 15, 0);
+        assert(g->key_unlock_anim == 0 && ((g->obj[5][8] >> 12) & 0x0F) == 3);
+
+        /* Left-side key unlock (anim 17): player at (6,5), blue lock obj 8 at (5,5) */
+        g->obj[5][5] = (3 << 8) | 8;
+        g->obj[5][8] = (((3 << 8) | 1) << 8) | 7;
+        g->bkeys = 1;
+        g->px = 6; g->py = 5; g->facing_dir = 4; g->move_off = 0; g->move_dir = 0;
+        tick_n(g, 1, 0);
+        assert(g->key_unlock_anim == 17 && g->player_anim.frame == 0 && g->bkeys == 1);
+        dr_game_render(g);
+        for (yy = 0; yy < 36; ++yy)
+            for (xx = 0; xx < 24; ++xx)
+                snap[yy * 24 + xx] = g->fb.pixels[(DR_VIEW_Y + 4 * 24 + yy) * DR_FB_W + 6 * 24 + xx];
+        g->pickup_tile = -1;
+        dr_game_render(g);
+        for (yy = 0; yy < 36; ++yy)
+            for (xx = 0; xx < 24; ++xx)
+                if (snap[yy * 24 + xx] != g->fb.pixels[(DR_VIEW_Y + 4 * 24 + yy) * DR_FB_W + 6 * 24 + xx])
+                    diff_l++;
+        g->pickup_tile = 5;
+        assert(diff_l > 15);
+        tick_n(g, 20, 0);
+        assert(g->bkeys == 0 && g->key_unlock_anim == 0 && (g->obj[5][5] & 0x10000) != 0);
+    }
+
+    /* Regression 4: diagonal gem roll wakes & tips onto side cell once blocker disappears */
+    assert(dr_game_load_room(g, 0, 3));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    {
+        int xx, yy;
+        for (yy = 2; yy <= 8; ++yy)
+            for (xx = 2; xx <= 9; ++xx) {
+                g->tiles[yy][xx] = 80; g->obj[yy][xx] = -1;
+                g->flags[yy][xx] = 0; g->offset[yy][xx] = 0; g->wake[yy][xx] = 0;
+            }
+        /* Gem at (5,4) resting on boulder (5,5); left (4,4)/(4,5) walled;
+         * right (6,4) open, (6,5) initially blocked by stationary wall/stone -> cleared! */
+        g->tiles[4][5] = 1;  g->wake[4][5] = 48;
+        g->tiles[5][5] = 0;
+        g->tiles[4][6] = -1;
+        g->tiles[5][6] = 30; g->offset[5][6] = 0; /* intact weak stone blocking diagonal roll */
+        g->px = 3; g->py = 4; g->move_off = 0; g->move_dir = 0;
+        tick_n(g, 25, 0);
+        /* Gem must still be resting at (5,4) with wake drained to 0 */
+        assert(g->tiles[4][5] == 1 && g->wake[4][5] == 0);
+        /* Shatter weak stone at (6,5) -> disappears -> gem at (5,4) must roll diagonally into (6,5)! */
+        g->offset[5][6] = 1;
+        tick_n(g, 40, 0);
+        assert(g->tiles[4][5] == -1 && g->tiles[5][6] == 1);
+    }
+
     dr_game_free(g);
     free(g);
     printf("Game tests passed (intro/checkpoint/pause + all %d rooms across 3 worlds)\n",

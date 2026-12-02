@@ -19,7 +19,11 @@ A portable, zero-Java **C99 + SDL3 + FluidSynth** engine that runs the original 
 <p align="center">
   <img src="docs/screenshots/world_map.png" width="220" alt="World Selection Medallion" />
   <img src="docs/screenshots/stage_map.png" width="220" alt="Angkor Stage Selection Map" />
+  <img src="docs/screenshots/stage6_fire_escape.png" width="220" alt="Stage 6 Rising Fire Escape" />
+</p>
+<p align="center">
   <img src="docs/screenshots/stage7_fireball.png" width="220" alt="Stage 7 Wall-Crawling Fireball & Chest" />
+  <img src="docs/screenshots/angkor_boss.png" width="220" alt="Angkor Wat Boss: The Great Anaconda" />
   <img src="docs/screenshots/stage_complete.png" width="220" alt="Stage Complete Summary" />
 </p>
 
@@ -41,8 +45,8 @@ A portable, zero-Java **C99 + SDL3 + FluidSynth** engine that runs the original 
 
 ### Roadmap / Still To Do
 
+- [x] Complete Angkor Wat campaign (all main/secret stages, Stage 6 rising-fire escape shaft, and Boss: *The Great Anaconda*)
 - [ ] Bavaria (`w1.bin`) & Tibet (`w2.bin`) world-specific mechanics (ice sliding, icicles, rolling snowballs, knights, monkeys, yetis, torches, minecarts/elevators)
-- [x] Angkor Wat boss (The Great Anaconda)
 - [ ] Bavaria & Tibet bosses
 - [ ] Persistent save data (unlocked stages, per-stage red diamonds, secret stage unlocks)
 - [ ] WebAssembly browser build sharing the portable C99 core
@@ -104,6 +108,8 @@ See [HANDOFF.md](HANDOFF.md) for detailed architecture notes, `i.class` method m
 
 ---
 
-## Legal Notice
+## License & Legal Notice
 
-*Diamond Rush* is a trademark and copyright of **Gameloft SA**. This project is an independent, non-commercial software preservation and interoperability effort containing only clean-room C99 source code and test harnesses. No original ROMs, JARs, graphics packs, or audio tracks are distributed in this repository; screenshots in `docs/screenshots/` are low-resolution `240×320` captures included solely for Fair Use documentation of preservation progress.
+The C99 engine source code and tools in this repository are released under the [MIT License](LICENSE).
+
+*Diamond Rush* is a trademark and copyright of **Gameloft SA**. This project is an independent, non-commercial software preservation and interoperability effort containing only original C99 source code and test harnesses, and is not affiliated with or endorsed by Gameloft. No original ROMs, JARs, graphics packs, or audio tracks are distributed in this repository; screenshots in `docs/screenshots/` are low-resolution `240×320` captures included solely for Fair Use documentation of preservation progress.
