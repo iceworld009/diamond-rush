@@ -1,52 +1,77 @@
-# Latest handoff (2026-12-01, evening session)
+# Latest handoff (2026-12-02)
 
-**State:** `make test` is green. This session's only code change is the red-snake
-render/stun fix in `src/game.c` (see below). Pushed to `origin/main`.
+**State:** `origin/main` @ `82ecec6`. `make test`, `./build/test-game build/packs`,
+`make native` and `python3 tools/check_parity.py` are all green; tree clean.
 
-### Fixed this session
+### Done in the 2026-12-02 pass (commit `82ecec6`)
 
-1. **Red snake (`tile 43`) chase "stuck + visual glitch"** (`src/game.c`, `render_world` case 19/43).
-   - Root cause: the generic layer-0 object render computed `ox/oy` with the falling-object
-     "bounce" transform `(fl & 512)`. For red snakes bit 9 is part of the 12-step chase counter
-     (bits 8..11), so every odd chase value (11, 9, 7, 5, 3, 1) flipped the X offset
-     (`-off*g[dir]`) and added a parabolic Y bounce (`off*off/24`). The sprite jittered and
-     appeared stuck while the snake was chasing.
-   - Fix: the snake case now uses `snx = sx + off*DIR_G[dir]`, `sny = sy + off*DIR_G[dir+8]`,
-     exactly like Java `i.c(byte)` (`i.java:5848-5901`), which never applies the bit-9 transform.
-   - Also aligned the mallet-stun write with `i.c(int,int,int)` (`i.java:7713-7726`): the flag
-     write now preserves direction bits 0..2 (`(fl & ~0xF8) | 0x78`) instead of clearing bits 0..7.
+1. **Stage 6 rising-fire escape** — `w0.bin` room 5 (`30×75`, `room_mode == 1`):
+   - Loaded `mm0.f[0..2]` (`sp_fire_wall`, `sp_fire_statue`, `sp_fire_spark`), added `room_mode`,
+     `fire_y` (`816..1704`), `fire_step` (`0..3`), and checkpoint `cp_fire_y` / `cp_fire_step`.
+   - Ported `b(x,y,1)` connected `obj == 1` flood-clear (`y = 53` / `y = 36` strips), `bz()`
+     (`tick_fire_escape()`; the rise is held until `dialogue_id < 0`), and
+     `av()`/`aw()`/`ay()` in `render_world()` (twin brazier
+     pillars collapsing at `(240,1008)`/`(336,1008)`, debris sparks when `shake > 10`, rising
+     flame crest + tiling lava body, pulsing orange-red viewport border).
+   - End-to-end test in `tests/game.c` + screenshot `docs/screenshots/stage6_fire_escape.png`.
+2. **Player fire-burn** — `o.f[1]` (`sp_player_burn`) wired through `burn_player()`
+   (`i.java:538-578`, `n2 == 64 -> n(1000)`) for every fire hazard: wall-crawling fireballs
+   (`tile 11`), wall flame jets (`tiles 22/23`), gunpowder bombs (`tile 36`), crumbling
+   explosions (`tile 54`), the Anaconda fire breath, and the Stage 6 wall. Also wired the
+   Room 13 `(46,7)` overhead arrow (`ax()`).
+3. **All four approved regression tests** in `tests/game.c`: fire-burn trigger/recovery,
+   foreground vines (`obj >= 80`) over the player, chest `SFX 3 -> 4` + preemption + `end_tick`
+   release, right/left key-unlock frame-0 pixel checks + consumption/gate opening, diagonal gem
+   roll after a blocker shatters.
+4. MIT `LICENSE`, README refresh, `docs/screenshots/stage6_fire_escape.png`.
 
-2. **Chest-under-boulder is NOT a port bug** (investigated, no change made).
-   - The original JAR also draws the held chest item at `player.y - 24`, i.e. over a boulder in
-     the tile above. Captured the real data case `w0.bin` room 10, chest `(43,16)` with boulders
-     `(43,15)/(43,14)` from the original via a throwaway `RoomShot.java` harness: it renders the
-     blue key over the boulders exactly like the port. Do not "fix" this without diverging from
-     the original.
+### Independent re-check (2026-12-02)
 
-### Open items (priority order for the next machine)
+- `make test` green under `-std=c99 -pedantic -Wall -Wextra -Werror`.
+- `./build/test-game build/packs`: intro/checkpoint/pause + all 41 rooms across 3 worlds.
+- `make native`: up to date.
+- `tools/check_parity.py`: **54/63** ticks state-identical and **0/76,800** pixel mismatches at
+  `t00,t24,t25,t32,t36,t48` — unchanged from the pre-fire baseline. The 9 diffs are the known
+  FIRE-latch divergence; do not "fix" without a full re-trace.
+- **New pixel-exact fire-escape check:** booted the original JAR with a reflection harness
+  (`/tmp/FireShot.java`), forced the staged `mm0.f` loader (`i(0..2)`), loaded `w0.bin` room 5
+  at `(11,45)`, set `aa=1200`, `ab=3`, `a[2].f=2`, `aN=200`, and rendered one frame. Compared
+  with `dr_game_render()` at the same state: **0/76,800 mismatched pixels (100% exact)**,
+  including the tiling lava, flame crest, collapsing pillars, sparks, pulsing border and HUD.
+  (`/tmp/firerender.c` is the C side of that check.) An earlier `(20,45)` frame differed only
+  in the player sprite pose, because the harness does not tick the player animation.
 
-1. **[DONE — Angkor Room 5 (`w0.bin` room 5, `30×75`) rising-fire escape (`room_mode == 1`)]:**
-   - Loaded `mm0.f[0..2]` (`sp_fire_wall`, `sp_fire_statue`, `sp_fire_spark`), added `room_mode`, `fire_y` (`816..1704`), `fire_step` (`0..3`), and checkpoint `cp_fire_y` / `cp_fire_step` save/restore.
-   - Ported `b(x,y,1)` connected `obj == 1` flood-clear (`y = 53` and `y = 36` strips), `bz()` (`tick_fire_escape()` in `src/game.c`, running during `SID 3` cutscene too while holding `fire_y` rise until `dialogue_id < 0`), and `av()`/`aw()`/`ay()` in `render_world()` (twin flaming brazier pillars collapsing at `(240, 1008)` & `(336, 1008)`, falling debris sparks when `shake > 10`, rising flame crest + tiling lava body, and pulsing orange-red viewport border).
-   - Covered by an end-to-end test in `tests/game.c` and visually verified across intact pillars, `SID 3` collapse, and mid-shaft fire chase.
-2. **[DONE — Player fire-burn animation (`o.f[1]` `a[3]`) + Room 13 `(46,7)` arrow (`ax()`)]:**
-   - Loaded `o.f[1]` (`sp_player_burn`, 7-aframe / 16-tick flaming explorer animation) and wired `burn_player()` (`i.java:538-578` `n2 == 64 -> n(1000)`) across all fire hazards: wall-crawling fireballs (`tile 11`), wall flame jets (`tiles 22/23`), gunpowder bombs (`tile 36`), crumbling explosions (`tile 54`), the Great Anaconda's fire breath (`state 11`), and the Stage 6 (`Room 5`) rising fire wall. Also wired `ax()` (`Room 13` `(46, 7)` overhead arrow prompt).
-3. **[DONE — All four remaining regression tests + visual key/burn checks (`tests/game.c`)]:**
-   - Added regression assertions for: (a) `o.f[1]` fire-burn trigger & recovery, (b) foreground vines (`obj >= 80`) contributing pixels and rendering on top of the player, (c) consecutive chest `SFX 3 -> SFX 4`, `SFX 3` preempting a live `SFX 4`, and `dr_audio_render()` releasing `current_id` at `end_tick`, (d) both right (`anim 18`) and left (`anim 17`) key-unlock frame-0 overhead key pixel checks + frame-1 key consumption, spinning keyhole (`0x20000`), and gate opening (visually verified in rendered PNGs), and (e) diagonal gem roll waking and tipping into a cleared side cell when a blocking tile shatters.
-4. **Red-snake movement re-check (optional).** The visual glitch is fixed. The chase/return-home
-   movement matches Java `a(x,y,tx,ty,true)` (`i.java:12950-12999`) and `e(byte)`
-   (`i.java:13005-13153`); when the only path cell is blocked the chase counter still drains
-   (Java does the same). If it still looks wrong, re-trace with the JAR (see tooling below).
+### Remaining work (priority order)
 
-### Throwaway tooling (in `/tmp`, NOT committed)
+1. **W1/W2 fire-chain tiles are still unimplemented** (the only large gameplay gap left):
+   - Tiles `44`/`45`/`46`/`48` (+ progression `34`/`35`/`37`/`38`) are the spreading-fire
+     chain, used by **W1 rooms 4,5,6,7,8,10,11,12** and **W2 rooms 0–13**.
+   - Tick dispatch `i.java:11857-11865`: `44 -> bK()` (`12455-12570`, ignite + spread down),
+     `45 -> aL()` (`6211-…`), `46 -> bJ()` (`12254-12455`), `48 -> d(byte)/bG()`.
+     Render dispatch `i.java:4094-4110`: `48 -> Z()` (`4626`), `46 -> ad()` (`4724`),
+     `45 -> aK()` (`6168`), `44 -> ae()` (`4747`).
+   - **Also a walkability bug:** Java's movement switch (`i.java:10484-10485`) makes tiles
+     `34`/`35` walkable (`var15_15 = var3_3`), but `try_move()`'s allow-list in `src/game.c`
+     currently omits `34/35/37/38`, so burned ground blocks the player in W1.
+2. **Red-snake movement re-check (optional).** The visual glitch is fixed. Chase/return-home
+   matches Java `a(x,y,tx,ty,true)` (`12950-12999`) / `e(byte)` (`13005-13153`); when the only
+   path cell is blocked the chase counter still drains (Java does the same).
+3. Optional: manually smoke-test the native build (level-clear walk-out, key animation, chest
+   counter, checkpoint sound) and expand the Java↔C trace beyond level 1.
 
-- `/tmp/RoomShot.java` — boots the original JAR, jumps to `(world, room, px, py)`, ticks, and
-  dumps PPM frames. Compile with:
-  `javac -d build/midp_classes -cp "build/midp_classes:build/jar_classes:build/res_store.jar" /tmp/RoomShot.java`
-  Run with:
-  `java -Djava.awt.headless=true --patch-module java.base=build/res_store.jar -cp "build/midp_classes:build/jar_classes:build/res_store.jar" RoomShot <w> <r> <px> <py> <outdir> <ticks>`
+### Verification harnesses (committed)
+
+- `tools/midp_harness/FireShot.java` — boots the original JAR, calls the private staged loader
+  `i(0)`, `i(1)`, `i(2)` to populate `a[1]/a[2]/a[27]` from `mm0.f`, forces a Room 5 fire state
+  and writes one PPM:
+  `javac -d build/midp_classes -cp "build/midp_classes:build/jar_classes:build/res_store.jar" tools/midp_harness/FireShot.java`
+  `java -Djava.awt.headless=true --patch-module java.base=build/res_store.jar -cp "build/midp_classes:build/jar_classes:build/res_store.jar" FireShot 0 5 <px> <py> <fireY> <step> <out.ppm>`
+- `tools/fire_render.c` — renders the same C state to PPM for the pixel diff:
+  `cc -O2 -std=c99 -Isrc tools/fire_render.c src/pack.c src/world.c src/checkpoint.c src/sprite.c src/audio.c src/game.c -lm -lz -o /tmp/firerender`
+- `RoomShot.class` (built from the old throwaway harness) is still in `build/midp_classes`; it
+  boots the JAR to any `(w,r,px,py)` and dumps ticks of PPMs.
 - `/tmp/DumpFields.java` — reflection dump of the JAR's static `int[][]/byte[][]` at a tile.
-  It currently hangs on boot (needs the same `state == 1` wait loop as `RoomShot`).
+  It currently hangs on boot (needs the same `state == 1` wait loop as `FireShot`).
 
 ### Earlier context (still true)
 
