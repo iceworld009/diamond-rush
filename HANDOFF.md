@@ -42,6 +42,9 @@
    not act yet. `bK()`'s ignite path only triggers in room mode 3 (`i.java:12459-12470`) and
    is inactive in normal W2 play; the real remaining gap is the `aL()`/`bJ()` demon AI and
    the `48` fall/trigger. Port these from the listed methods before touching W2 completion.
+   **Progression risk:** W2 puzzle zones count tiles `45`/`46` as enemies
+   (`puzzle_rem`, `i.java` obj-17 wiring), and tile 46 is currently unkillable (mallet/
+   boulder/slam only handle 19/43/45), so W2 rooms that require clearing a 46 may be stuck.
 2. **Tile 37 timer (`bU()`)** is render-only right now; `bU()` is also gated on a non-zero
    timer that the room loader sets to 0, so verify what starts it before adding a tick.
 3. Do not "fix" tile 34/35/37/38 walkability: Java's `a(x,y,bl)` sets `var15_15 = var3_3`
