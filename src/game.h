@@ -165,6 +165,12 @@ struct dr_game {
     struct dr_sprite sp_fire_wall;   /* mm0.f[0] (a[1], Angkor Room 5 rising fire wall) */
     struct dr_sprite sp_fire_statue; /* mm0.f[1] (a[2], Angkor Room 5 collapsing pillars) */
     struct dr_sprite sp_fire_spark;  /* mm0.f[2] (a[27], Angkor Room 5 falling embers) */
+    struct dr_sprite sp_fire_flame;  /* gen2.f[4] (a[14]/a[15], tiles 15/16/34/35, 2 palettes) */
+    struct dr_sprite sp_ice_shard;   /* gen2.f[5] (a[17], tile 37) */
+    struct dr_sprite sp_w2_ember;    /* gen3.f[4] (a[27], W2 tile 44 falling embers) */
+    struct dr_sprite sp_w2_flame;    /* gen3.f[5] (a[28], W2 tile 45) */
+    struct dr_sprite sp_w2_demon;    /* gen3.f[7] (a[29], W2 tile 46 fire demon) */
+    struct dr_sprite sp_w2_blue;     /* gen3.f[2] (a[32], W2 tile 48) */
 
     /* Active room grid (1:1 with i.java) */
     int width, height;               /* av, aw */
@@ -258,6 +264,8 @@ struct dr_game {
     struct dr_anim boss_breath_anim; /* a[4]: gen1.f[0] breath sprite instance */
 
     /* Angkor Room 5 rising-fire escape (w0.bin Room 5, i==1, bz()/av()/aw()/ay()) */
+    int fire_phase;                  /* ce: world 1 fire/ice animation phase (0..9) */
+    int fire_phase_dir;              /* cf: -1/0/+1 phase direction */
     int room_mode;                   /* i: 1 = Angkor Room 5 rising-fire shaft */
     int fire_y;                      /* aa: fire height from bottom (816..1704 px) */
     int fire_step;                   /* ab: 0..3 rumble/trigger progression */

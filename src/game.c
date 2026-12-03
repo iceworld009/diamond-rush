@@ -320,6 +320,8 @@ static void fire_escape_reset(struct dr_game *g)
     g->room_mode = 0;
     g->fire_y = 0;
     g->fire_step = 0;
+    g->fire_phase = 0;
+    g->fire_phase_dir = 0;
     if (g->cur_world != 0 || g->cur_room != 5)
         return;
     g->room_mode = 1;
@@ -927,6 +929,12 @@ int dr_game_init(struct dr_game *g, const char *packs_dir)
     load_pack_sprite(packs_dir, "mm0.f", 0, &g->sp_fire_wall);
     load_pack_sprite(packs_dir, "mm0.f", 1, &g->sp_fire_statue);
     load_pack_sprite(packs_dir, "mm0.f", 2, &g->sp_fire_spark);
+    load_pack_sprite(packs_dir, "gen2.f", 4, &g->sp_fire_flame);
+    load_pack_sprite(packs_dir, "gen2.f", 5, &g->sp_ice_shard);
+    load_pack_sprite(packs_dir, "gen3.f", 4, &g->sp_w2_ember);
+    load_pack_sprite(packs_dir, "gen3.f", 5, &g->sp_w2_flame);
+    load_pack_sprite(packs_dir, "gen3.f", 7, &g->sp_w2_demon);
+    load_pack_sprite(packs_dir, "gen3.f", 2, &g->sp_w2_blue);
 
     /* Load demo.f cutscene scripts & demoSpr.bin portrait sprites (c.java) */
     snprintf(path, sizeof path, "%s/demo.f", packs_dir);
@@ -1045,6 +1053,12 @@ void dr_game_free(struct dr_game *g)
     dr_sprite_free(&g->sp_fire_wall);
     dr_sprite_free(&g->sp_fire_statue);
     dr_sprite_free(&g->sp_fire_spark);
+    dr_sprite_free(&g->sp_fire_flame);
+    dr_sprite_free(&g->sp_ice_shard);
+    dr_sprite_free(&g->sp_w2_ember);
+    dr_sprite_free(&g->sp_w2_flame);
+    dr_sprite_free(&g->sp_w2_demon);
+    dr_sprite_free(&g->sp_w2_blue);
     memset(g, 0, sizeof *g);
 }
 
@@ -3251,6 +3265,86 @@ static int pan_camera_toward(struct dr_game *g, int tx, int ty, int speed)
     return g->cam_x == tx && g->cam_y == ty;
 }
 
+static int anim_frame_at(const struct dr_sprite *sp, int anim, int t)
+{
+    int nf = dr_sprite_anim_frames(sp, anim);
+    int k, rem;
+    if (nf <= 0)
+        return 0;
+    if (t < 0)
+        t = 0;
+    rem = t;
+    for (k = 0; k < nf; ++k) {
+        int ft = dr_sprite_aframe_time(sp, anim, k);
+        if (ft <= 0)
+            ft = 1;
+        if (rem < ft)
+            return k;
+        rem -= ft;
+    }
+    return nf - 1;
+}
+
+/* 1:1 be() phase-5 sweep (i.java:7866-7904): swap the two fire/ice tile
+ * families while the global fire phase crosses the midpoint. */
+static void w1_fire_swap(struct dr_game *g)
+{
+    int x, y;
+    for (y = 1; y + 1 < g->height; ++y) {
+        for (x = 1; x + 1 < g->width; ++x) {
+            int8_t t = g->tiles[y][x];
+            if (t == 15) {
+                g->tiles[y][x] = 34;
+                wake_around(g, x, y);
+            } else if (t == 16) {
+                g->tiles[y][x] = 35;
+                wake_around(g, x, y);
+            } else if (t == 34) {
+                g->tiles[y][x] = 15;
+                wake_around(g, x, y);
+            } else if (t == 35) {
+                g->tiles[y][x] = 16;
+                wake_around(g, x, y);
+            }
+        }
+    }
+}
+
+/* 1:1 ce/cf driver (i.java:7844-7863): advance every other tick; stop at the
+ * endpoints (0/9) and swap the fire/ice tiles when crossing 5. */
+static void w1_fire_tick(struct dr_game *g, uint64_t now_ms)
+{
+    (void)now_ms;
+    if (g->cur_world != 1 || g->fire_phase_dir == 0)
+        return;
+    if (g->frame & 2)
+        return;
+    g->fire_phase += g->fire_phase_dir;
+    if (g->fire_phase <= 0) {
+        g->fire_phase = 0;
+        g->fire_phase_dir = 0;
+    } else if (g->fire_phase >= 9) {
+        g->fire_phase = 9;
+        g->fire_phase_dir = 0;
+    } else if (g->fire_phase == 5) {
+        w1_fire_swap(g);
+    }
+}
+
+/* 1:1 c() (i.java:7692-7711): standing on a fire source starts a phase cycle.
+ * `start_world` is the room's hazard mode (i.x == 3); only world 1 uses it. */
+static void w1_fire_trigger(struct dr_game *g, uint64_t now_ms)
+{
+    int8_t n;
+    if (g->px < 0 || g->px >= g->width || g->py < 0 || g->py >= g->height)
+        return;
+    n = g->tiles[g->py][g->px];
+    if (g->fire_phase_dir == 0 && n != 15 && n != 16) {
+        play_sfx(g, SFX_SLIDE, now_ms);
+        g->fire_phase_dir = (g->fire_phase <= 0) ? 1 : -1;
+    }
+}
+
 static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
 {
     int i;
@@ -3286,6 +3380,8 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
 
     if (g->invuln_ticks > 0)
         g->invuln_ticks--;
+
+    w1_fire_tick(g, now_ms);
 
     /* Update particle FX (i.java:7827-7839: b[T]++ until >= a[9].a(c[T])) */
     for (i = 0; i < DR_MAX_FX; ++i) {
@@ -3723,6 +3819,14 @@ static void tick_gameplay(struct dr_game *g, uint64_t now_ms)
         update_compass(g);
         update_camera(g);
         return;
+    }
+
+    /* Standing on a world-1 fire source (tile 18) toggles the ce/cf cycle
+     * (1:1 i.c() at i.java:7692). */
+    if (!g->exiting && g->cur_world == 1 &&
+        g->px >= 0 && g->px < g->width && g->py >= 0 && g->py < g->height &&
+        g->tiles[g->py][g->px] == 18) {
+        w1_fire_trigger(g, now_ms);
     }
 
     /* Room triggers at player tile: obj 26 (bP() gate slam) & obj 0 (dialogue) */
@@ -4417,7 +4521,7 @@ static void render_world(struct dr_game *g)
                 }
                 case 12:
                 case 14:
-                case 16: {
+                {
                     /* Padlock doors (i.java:4770-4790: cm.f[5] modules 1 & 0 + lock_gems) */
                     int key_door = (t != 12);
                     if (g->sp_lock.n_modules >= 2) {
@@ -4517,6 +4621,110 @@ static void render_world(struct dr_game *g)
                         dr_sprite_draw_aframe(&g->sp_explosion, fb, 0, ef, sx, sy, 0);
                     }
                     break;
+                case 15:
+                case 16:
+                case 34:
+                case 35: {
+                    /* 1:1 fire/ice tiles (i.java:3884-3897, 3975-3991, 4167-4190).
+                     * a[14]/a[15] are both slot 57 (gen2.f[4]) with palette 1/0. */
+                    int ph = g->fire_phase;
+                    int show = 0, pal = 0, fr = 0;
+                    if (t == 34 && ph >= 5) {
+                        show = 1;
+                        pal = 1;
+                        fr = (ph * 5) / 10;
+                    } else if (t == 35 && ph <= 5) {
+                        show = 1;
+                        pal = 0;
+                        fr = 4 - (ph * 5) / 10;
+                    } else if (t == 15 && ph == 0) {
+                        show = 1;
+                        pal = 1;
+                        fr = 0;
+                    } else if (t == 16 && ph == 9) {
+                        show = 1;
+                        pal = 0;
+                        fr = 0;
+                    }
+                    if (show && g->sp_fire_flame.n_frames > 0) {
+                        if (fr < 0) fr = 0;
+                        if (fr >= g->sp_fire_flame.n_frames)
+                            fr = g->sp_fire_flame.n_frames - 1;
+                        g->sp_fire_flame.cur_palette =
+                            (pal && g->sp_fire_flame.n_palettes > 1) ? 1 : 0;
+                        dr_sprite_draw_frame(&g->sp_fire_flame, fb, fr, sx, sy, 0);
+                        g->sp_fire_flame.cur_palette = 0;
+                    }
+                    break;
+                }
+                case 37: {
+                    /* 1:1 i.bU() render (i.java:4167-4170): frame = (timer-1)*3/8 */
+                    int fr = (off - 1) * 3 / 8;
+                    if (fr < 0) fr = 0;
+                    if (g->sp_ice_shard.n_modules > 0 &&
+                        fr >= g->sp_ice_shard.n_modules)
+                        fr = g->sp_ice_shard.n_modules - 1;
+                    if (g->sp_ice_shard.n_modules > 0)
+                        dr_sprite_draw_module(&g->sp_ice_shard, fb, fr, sx, sy, 0);
+                    break;
+                }
+                case 44: {
+                    /* 1:1 i.ae() (i.java:4747-4765): W2 ember, gen3.f[4] (a[27]) */
+                    int st = (fl & 0x38) >> 3;
+                    int fr = off, oy44 = 0;
+                    if (st == 3) {
+                        fr = 0;
+                        oy44 = -off;
+                    } else if (st == 1) {
+                        int nf = dr_sprite_anim_frames(&g->sp_w2_ember, 1);
+                        fr = nf > 0 ? ((off >> 1) % nf) : 0;
+                    }
+                    if (fr < 0) fr = 0;
+                    if (g->sp_w2_ember.n_frames > 0 &&
+                        fr >= g->sp_w2_ember.n_frames)
+                        fr = g->sp_w2_ember.n_frames - 1;
+                    if (g->sp_w2_ember.n_frames > 0)
+                        dr_sprite_draw_frame(&g->sp_w2_ember, fb, fr,
+                                             sx, sy + oy44, 0);
+                    break;
+                }
+                case 45: {
+                    /* 1:1 i.aK() (i.java:6168-6190): W2 flame, gen3.f[5] (a[28]) */
+                    int aid = off & 0xF;
+                    if (aid >= g->sp_w2_flame.n_anims)
+                        aid = 0;
+                    if (g->sp_w2_flame.n_anims > 0) {
+                        int fr = anim_frame_at(&g->sp_w2_flame, aid, off);
+                        dr_sprite_draw_aframe(&g->sp_w2_flame, fb, aid, fr,
+                                              sx, sy, 0);
+                    }
+                    break;
+                }
+                case 46: {
+                    /* 1:1 i.ad() (i.java:4724-4745): W2 fire demon, gen3.f[7] (a[29]) */
+                    int aid = fl & 0x1F;
+                    if (aid >= g->sp_w2_demon.n_anims)
+                        aid = 0;
+                    if (g->sp_w2_demon.n_anims > 0) {
+                        int fr = anim_frame_at(&g->sp_w2_demon, aid, off);
+                        dr_sprite_draw_aframe(&g->sp_w2_demon, fb, aid, fr,
+                                              sx, sy, 0);
+                    }
+                    break;
+                }
+                case 48: {
+                    /* 1:1 i.Z() (i.java:4626-4644): W2 blue tile, gen3.f[2] (a[32]) */
+                    int n = off;
+                    int n3 = n & 7;
+                    int bl = (n & 0x10) == 0;
+                    int fr = ((bl && n3 == 2) || (!bl && n3 == 4)) ? 2 : (bl ? 1 : 0);
+                    int bx = sx + n * DIR_G[n3];
+                    int by = sy + n * DIR_G[n3 + 8];
+                    if (fr >= g->sp_w2_blue.n_frames) fr = 0;
+                    if (g->sp_w2_blue.n_frames > 0)
+                        dr_sprite_draw_frame(&g->sp_w2_blue, fb, fr, bx, by, 0);
+                    break;
+                }
                 case 36:
                     /* Gunpowder bomb (gen0.f[8] a[5], i.java:4997-5001) */
                     if (g->sp_bomb.n_anims > 0) {

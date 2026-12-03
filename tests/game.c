@@ -698,6 +698,92 @@ int main(int argc, char **argv)
         assert(g->tiles[4][5] == -1 && g->tiles[5][6] == 1);
     }
 
+    /* Regression 5: world-1 fire/ice phase driver (i.c() + i.be(), i.java:7692-7904).
+     * Standing on a fire source (tile 18) starts a ce/cf cycle; crossing ce==5
+     * swaps the 15/16 <-> 34/35 tile families. No state is injected. */
+    assert(dr_game_load_room(g, 1, 4));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    g->px = 22;
+    g->py = 5;
+    g->move_off = 0;
+    g->move_dir = 0;
+    g->turning = 0;
+    assert(g->tiles[5][22] == 18);
+    {
+        int xx, yy;
+        int b34 = 0, b35 = 0, b15 = 0, b16 = 0;
+        int a34, a35, a15, a16;
+        for (yy = 0; yy < g->height; ++yy)
+            for (xx = 0; xx < g->width; ++xx) {
+                if (g->tiles[yy][xx] == 34) b34++;
+                else if (g->tiles[yy][xx] == 35) b35++;
+                else if (g->tiles[yy][xx] == 15) b15++;
+                else if (g->tiles[yy][xx] == 16) b16++;
+            }
+        assert(b34 > 0 && b35 > 0);
+        tick_n(g, 1, 0);
+        assert(g->fire_phase_dir != 0);
+        tick_n(g, 14, 0);
+        assert(g->fire_phase >= 5);
+        a34 = a35 = a15 = a16 = 0;
+        for (yy = 0; yy < g->height; ++yy)
+            for (xx = 0; xx < g->width; ++xx) {
+                if (g->tiles[yy][xx] == 34) a34++;
+                else if (g->tiles[yy][xx] == 35) a35++;
+                else if (g->tiles[yy][xx] == 15) a15++;
+                else if (g->tiles[yy][xx] == 16) a16++;
+            }
+        /* The midpoint sweep must have converted the interior 34/35 into 15/16
+         * (the outermost row/column is excluded, exactly like i.java). */
+        assert(a34 <= b34 && a35 <= b35);
+        assert(a34 + a35 < b34 + b35);
+        assert(a15 - b15 == b34 - a34);
+        assert(a16 - b16 == b35 - a35);
+        assert(a15 > b15 && a16 > b16);
+    }
+
+    /* Regression 6: fire-tile sprite identity + tile-37 timer framing.
+     * These are the exact gen2/gen3 entries backing i.a[14/15/17/27/28/29/32]. */
+    assert(g->sp_fire_flame.n_frames == 5 && g->sp_fire_flame.n_palettes == 2);
+    assert(g->sp_ice_shard.n_modules == 4);
+    assert(g->sp_w2_ember.n_frames == 7);
+    assert(g->sp_w2_flame.n_anims == 11);
+    assert(g->sp_w2_demon.n_anims == 18);
+    assert(g->sp_w2_blue.n_frames == 3);
+    assert(dr_game_load_room(g, 1, 5));
+    g->state = DR_STATE_PLAYING;
+    g->intro_steps = 0;
+    {
+        int xx, yy, fx = -1, fy = -1;
+        int yy2, xx2, diff = 0;
+        uint32_t snap37[24 * 24];
+        for (yy = 0; yy < g->height && fx < 0; ++yy)
+            for (xx = 0; xx < g->width; ++xx)
+                if (g->tiles[yy][xx] == 37) { fx = xx; fy = yy; break; }
+        assert(fx >= 0);
+        g->cam_x = fx * DR_TILE_PX - 108;
+        if (g->cam_x < 0) g->cam_x = 0;
+        g->cam_y = fy * DR_TILE_PX - 84;
+        if (g->cam_y < 0) g->cam_y = 0;
+        g->offset[fy][fx] = 1; /* frame 0 */
+        dr_game_render(g);
+        for (yy2 = 0; yy2 < 24; ++yy2)
+            for (xx2 = 0; xx2 < 24; ++xx2)
+                snap37[yy2 * 24 + xx2] =
+                    g->fb.pixels[(fy * 24 - g->cam_y + DR_VIEW_Y + yy2) * DR_FB_W +
+                                 (fx * 24 - g->cam_x + xx2)];
+        g->offset[fy][fx] = 8; /* (8-1)*3/8 = frame 2 */
+        dr_game_render(g);
+        for (yy2 = 0; yy2 < 24; ++yy2)
+            for (xx2 = 0; xx2 < 24; ++xx2)
+                if (snap37[yy2 * 24 + xx2] !=
+                    g->fb.pixels[(fy * 24 - g->cam_y + DR_VIEW_Y + yy2) * DR_FB_W +
+                                 (fx * 24 - g->cam_x + xx2)])
+                    diff++;
+        assert(diff > 10);
+    }
+
     dr_game_free(g);
     free(g);
     printf("Game tests passed (intro/checkpoint/pause + all %d rooms across 3 worlds)\n",

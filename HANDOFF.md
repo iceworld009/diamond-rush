@@ -1,7 +1,52 @@
-# Latest handoff (2026-12-02)
+# Latest handoff (2026-12-03)
 
-**State:** `origin/main` @ `fe076cc`. `make test`, `./build/test-game build/packs`,
-`make native` and `python3 tools/check_parity.py` are all green; tree clean.
+**State:** `main` @ the "W1/W2 fire tile rendering + W1 phase driver" commit (see
+`git log -1`), ahead of `origin/main` by this commit. `make test`,
+`./build/test-game build/packs` and `./build/test-game build/packs` (all 41 rooms) are green.
+The reverted Gemini attempt is preserved locally as `wip/fire-tiles-gemini`
+(`5d599e4`), **not merged**.
+
+### Done in the 2026-12-03 pass
+
+- Reviewed and rejected the three local "Antigravity/Gemini" commits
+  (`48a053d`, `87a4ed1`, `5d599e4`): wrong sprite slots, no phase driver, and
+  self-fulfilling tests. They are preserved on `wip/fire-tiles-gemini`; `main` was reset to
+  `4801e8f` and re-implemented correctly on top.
+- **W1 fire/ice rendering (tiles 15/16/34/35)** with `gen2.f[4]` (5 frames, 2 palettes;
+  palette 0 = red = `a[15]`, palette 1 = blue = `a[14]`). Frame selection follows
+  `i.java:3884-3897, 3975-3991, 4167-4190` and the global `ce` phase.
+- **Tile 37 ice shards** with `gen2.f[5]` (`a[17]`) and the correct
+  `frame = (i.b - 1) * 3 / 8` from the per-cell timer (`offset`), not `flags`.
+- **W2 fire sprites**: tile 44 = `gen3.f[4]` (`a[27]`, 7 frames), tile 45 = `gen3.f[5]`
+  (`a[28]`, 38 frames/11 anims), tile 46 = `gen3.f[7]` (`a[29]`, 39 frames/18 anims),
+  tile 48 = `gen3.f[2]` (`a[32]`, 3 frames). Render logic follows `ae()`/`aK()`/`ad()`/`Z()`.
+  Note: the earlier handoff's claim that `a[29]` is `gen3.f[1]` was wrong — `a[29]` is
+  populated by resource 37 = `gen3.f[7]`; `gen3.f[1]` has a single module and cannot be
+  `bJ()`'s animated demon.
+- **W1 `ce`/`cf` driver**: `fire_phase`/`fire_phase_dir` in `game.h`; `w1_fire_tick()`
+  advances every other tick, stops at 0/9, and performs the phase-5 `15<->34` / `16<->35`
+  swap over the interior of the map (`i.java:7844-7904`). Standing on a tile-18 fire source
+  calls `w1_fire_trigger()` (`i.c()`, `i.java:7692-7711`). Reset on room load.
+- **Tile 16 is a fire/ice tile, not a padlock.** Removed it from the `12/14/16` padlock
+  render group; key doors are objects 8/9 on their own tiles, so this does not affect them.
+- New natural regression tests (no `ce`/tile injection):
+  `tests/game.c` — world 1 room 4, player on tile 18: asserts the phase starts, the phase-5
+  sweep converts 34/35 into 15/16 1:1, and the correct sprite identities/frame counts;
+  world 1 room 5: tile 37 frame changes when `offset` advances.
+- `make test` and the full 41-room sweep stay green.
+
+### Remaining fire work
+
+1. **W2 tile tick AI is still not ported** (`44 -> bK()`, `45 -> aL()`, `46 -> bJ()`,
+   `48 -> d(byte)/bG()`, `i.java:11857-11865`). Rendering is now correct, but these tiles do
+   not act yet. `bK()`'s ignite path only triggers in room mode 3 (`i.java:12459-12470`) and
+   is inactive in normal W2 play; the real remaining gap is the `aL()`/`bJ()` demon AI and
+   the `48` fall/trigger. Port these from the listed methods before touching W2 completion.
+2. **Tile 37 timer (`bU()`)** is render-only right now; `bU()` is also gated on a non-zero
+   timer that the room loader sets to 0, so verify what starts it before adding a tick.
+3. Do not "fix" tile 34/35/37/38 walkability: Java's `a(x,y,bl)` sets `var15_15 = var3_3`
+   for 34/35 (`i.java:10484-10485`) and real steps pass `bl = false` (`i.java:8008`), so
+   they block; only the direction probe (`i.java:8121`) passes `true`.
 
 ### Done in the 2026-12-02 pass (commit `82ecec6`)
 
@@ -48,25 +93,10 @@
 
 ### Remaining work (priority order)
 
-1. **W1/W2 fire tiles are still unimplemented** (the only large gameplay gap left). This is a
-   *visible* gap, not just a mechanic gap: in W1 the fires currently render as nothing.
-   - **W1**: tiles `34`/`35`/`37`/`38`, used by W1 rooms 4,5,6,7,8,10,11,12. These are the W1
-     fire sprites (`a[14]`/`a[15]`/`a[17]`), frame chosen in the movement switch
-     `i.java:4127-4129,4167-4170` from the tile's per-cell animation counter `ce`
-     (`aG/aH`); compare `rooms/w1.bin` room 4 rows 25/28 (a `35`/`34` strip of 7 tiles).
-   - **W2**: tiles `44`/`45`/`46`/`48`, used by W2 rooms 0–13 — the spreading-fire chain.
-     Tick dispatch `i.java:11857-11865`: `44 -> bK()` (`12455-12570`, ignite + spread down),
-     `45 -> aL()` (`6211-…`), `46 -> bJ()` (`12254-12455`), `48 -> d(byte)/bG()`.
-     Render dispatch `i.java:4094-4110`: `48 -> Z()` (`4626`), `46 -> ad()` (`4724`),
-     `45 -> aK()` (`6168`), `44 -> ae()` (`4747`).
-   - **Walkability is already correct — do not "fix" it.** Java's `a(x,y,bl)` sets
-     `var15_15 = var3_3` for tiles 34/35 (`i.java:10484-10485`); real steps pass
-     `bl = false` (`i.java:8008`), so fire tiles block the player. Only the direction probe at
-     `i.java:8121` passes `true`. `try_move()`'s omission of `34/35/37/38` matches the original.
-2. **Red-snake movement re-check (optional).** The visual glitch is fixed. Chase/return-home
+1. **Red-snake movement re-check (optional).** The visual glitch is fixed. Chase/return-home
    matches Java `a(x,y,tx,ty,true)` (`12950-12999`) / `e(byte)` (`13005-13153`); when the only
    path cell is blocked the chase counter still drains (Java does the same).
-3. Optional: manually smoke-test the native build (level-clear walk-out, key animation, chest
+2. Optional: manually smoke-test the native build (level-clear walk-out, key animation, chest
    counter, checkpoint sound) and expand the Java↔C trace beyond level 1.
 
 ### Verification harnesses (committed)
