@@ -1,6 +1,6 @@
 # Latest handoff (2026-12-03)
 
-**State:** `origin/main` @ `7432450` (W1/W2 fire-tile rendering + W1 phase driver).
+**State:** `origin/main` is current; the fire-tile work is `7432450` (handoff-only commits follow).
 `make test`, `./build/test-game build/packs` (all 41 rooms), `make native` and
 `python3 tools/check_parity.py` are green. The reverted Gemini attempt is preserved locally as
 `wip/fire-tiles-gemini` (`5d599e4`), **not merged**. A full copy is mirrored on the USB at
