@@ -1,10 +1,10 @@
 # Latest handoff (2026-12-03)
 
-**State:** `main` @ the "W1/W2 fire tile rendering + W1 phase driver" commit (see
-`git log -1`), ahead of `origin/main` by this commit. `make test`,
-`./build/test-game build/packs` and `./build/test-game build/packs` (all 41 rooms) are green.
-The reverted Gemini attempt is preserved locally as `wip/fire-tiles-gemini`
-(`5d599e4`), **not merged**.
+**State:** `origin/main` @ `7432450` (W1/W2 fire-tile rendering + W1 phase driver).
+`make test`, `./build/test-game build/packs` (all 41 rooms), `make native` and
+`python3 tools/check_parity.py` are green. The reverted Gemini attempt is preserved locally as
+`wip/fire-tiles-gemini` (`5d599e4`), **not merged**. A full copy is mirrored on the USB at
+`diamond-rush-everything/repo/`.
 
 ### Done in the 2026-12-03 pass
 
